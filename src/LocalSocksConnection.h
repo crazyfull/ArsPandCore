@@ -12,12 +12,12 @@
 
 // One SOCKS5 client connection accepted on the local listener.
 //
-//   application <--TCP--> LocalSocksConnection <--mux stream--> tunnel <--> mux-tunnelServer
+//   application <--TCP--> LocalSocksConnection <--mux stream--> tunnel <--> ArsPandServer
 //
 // The SOCKS5 greeting is answered locally (no round trip through the tunnel). The CONNECT
 // request, and everything after it, goes through a mux stream unchanged (a UDP request, SOCKS5
 // command 0x05 of hev-socks5-tunnel, goes through the separate UDP tunnel, see TunnelPool); the reply to the
-// request comes back from mux-tunnelServer.
+// request comes back from ArsPandServer.
 class LocalSocksConnection : public netrector::TCPSocket, private UdpTunnelWaiter {
 public:
     explicit LocalSocksConnection(const ClientConfig& config);

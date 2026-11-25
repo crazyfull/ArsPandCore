@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-// Run-time configuration of mux-tunnelClient. Every field starts with its static default.
+// Run-time configuration of ArsPandCore. Every field starts with its static default.
 struct ClientConfig {
     std::string listenAddress = DefaultClientConfig::ListenAddress;
     uint16_t listenPort = DefaultClientConfig::ListenPort;
@@ -33,7 +33,7 @@ struct ClientConfig {
     uint32_t localGreetingTimeoutSeconds = DefaultClientConfig::LocalGreetingTimeoutSeconds;
     size_t maxStreamsPerTunnel = DefaultClientConfig::MaxStreamsPerTunnel;
     // TLS only: send the records with the customized record-layer version (TCPSocket::enableTLS bypassMode,
-    // "SNI bypass"). Needs the patched BoringSSL (scripts/patch_boringssl.sh); the server must be mux-tunnelServer
+    // "SNI bypass"). Needs the patched BoringSSL (cmake/PatchBoringSSL.cmake); the server must be ArsPandServer
     // with TLS, which understands it. Off by default.
     bool sniTLSBypass = DefaultClientConfig::SniTlsBypass;
     bool udpEnabled = DefaultClientConfig::UdpEnabled;

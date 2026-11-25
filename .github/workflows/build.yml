@@ -1,0 +1,164 @@
+name: Build
+
+# ArsPandCore as a STATIC library for Linux, Windows and macOS, x86_64 and arm64.
+# Every job builds ArsPandCore together with netRectorClient, RizWEB and the PATCHED BoringSSL
+# (cmake/ArsPandDependencies.cmake fetches and patches them), and publishes
+#   ArsPandCore-<os>-<arch>.tar.gz / .zip
+#     lib/libArsPandCore_full.a   ArsPandCore + netRectorClient + RizWEB + BoringSSL in ONE archive
+#     lib/libArsPandCore.a        the library alone
+#     include/                    ArsPandCore, netRectorClient, RizWEB, boringssl headers
+#     lib/cmake/ArsPandCore/      find_package(ArsPandCore)
+#     bin/ArsPandCoreCli          command line program (Linux: fully static)
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Also attach the archives to a GitHub release"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (only used when publishing)"
+        type: string
+        default: "latest-build"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            configure: -DARSPAND_STATIC_CLI=ON
+            run_prefix: ""
+            archive: tar.gz
+          # Cross builds: the hosted arm64 Linux / Windows runners are not available to private
+          # repositories, and a cross build needs no arm64 machine. Linux arm64 is tested under qemu.
+          - name: linux-arm64
+            os: ubuntu-24.04
+            configure: -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/cmake/toolchains/linux-aarch64.cmake -DARSPAND_STATIC_CLI=ON
+            run_prefix: qemu-aarch64-static -L /usr/aarch64-linux-gnu
+            archive: tar.gz
+          - name: macos-arm64
+            os: macos-15
+            configure: -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+            run_prefix: ""
+            archive: tar.gz
+          - name: macos-x86_64
+            os: macos-15
+            configure: -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+            run_prefix: skip
+            archive: tar.gz
+          - name: windows-x86_64
+            os: windows-2022
+            generator: -G "Visual Studio 17 2022" -A x64
+            run_prefix: ""
+            archive: zip
+          - name: windows-arm64
+            os: windows-2022
+            generator: -G "Visual Studio 17 2022" -A ARM64
+            configure: -DOPENSSL_NO_ASM=1
+            run_prefix: skip
+            archive: zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cross toolchain (Linux arm64)
+        if: matrix.name == 'linux-arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
+
+      - name: NASM (BoringSSL assembly on Windows x86_64)
+        if: matrix.name == 'windows-x86_64'
+        shell: bash
+        run: |
+          if ! command -v nasm >/dev/null; then
+            choco install nasm -y --no-progress
+            echo "C:\\Program Files\\NASM" >> "$GITHUB_PATH"
+          fi
+
+      - name: Cache the fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: deps-${{ hashFiles('cmake/ArsPandDependencies.cmake') }}
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }}
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Install
+        shell: bash
+        run: cmake --install build --config Release --prefix "dist/ArsPandCore-${{ matrix.name }}"
+
+      - name: Run the command line program
+        if: matrix.run_prefix != 'skip'
+        shell: bash
+        run: |
+          exe=$(ls dist/ArsPandCore-${{ matrix.name }}/bin/ArsPandCoreCli*)
+          ${{ matrix.run_prefix }} "$exe" --help | head -5
+
+      - name: Link an application against the installed package
+        shell: bash
+        run: |
+          cmake -S tests/consume -B build-consume ${{ matrix.generator }} ${{ matrix.configure }} \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/dist/ArsPandCore-${{ matrix.name }}"
+          cmake --build build-consume --config Release
+          if [ "${{ matrix.run_prefix }}" != "skip" ]; then
+            exe=$(find build-consume -name 'consume' -o -name 'consume.exe' | head -1)
+            ${{ matrix.run_prefix }} "$exe"
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            cmake -E tar cf "ArsPandCore-${{ matrix.name }}.zip" --format=zip "ArsPandCore-${{ matrix.name }}"
+          else
+            cmake -E tar czf "ArsPandCore-${{ matrix.name }}.tar.gz" "ArsPandCore-${{ matrix.name }}"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArsPandCore-${{ matrix.name }}
+          path: dist/ArsPandCore-${{ matrix.name }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ArsPandCore $TAG" --notes "Static libraries (Linux, Windows, macOS; x86_64, arm64)"
+          gh release upload "$TAG" archives/* --repo "$GITHUB_REPOSITORY" --clobber

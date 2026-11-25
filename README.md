@@ -50,19 +50,66 @@ TLS session (so a CDN sees ordinary HTTPS).
 
 ## Build
 
+ArsPandCore is a **static library** (the core of the iOS, Android and desktop apps). It needs
+[netRectorClient](https://github.com/crazyfull/netRectorClient),
+[RizWEB](https://github.com/crazyfull/RizWEB) and a **patched BoringSSL**
+(`SSL_set_record_protocol_version` / `TLS_CL_VERSION`); CMake takes care of all three.
+
 ```sh
-cmake -S . -B build -DBORINGSSL_ROOT=/path/to/boringssl   # BoringSSL optional: without it TLS is off
-# custom layout: -DBORINGSSL_INCLUDE_DIR=<dir with openssl/ssl.h> -DBORINGSSL_LIB_DIR=<dir with libssl.a, libcrypto.a>
+cmake -S . -B build
 cmake --build build -j
-# -> build/example/ArsPandCore/ArsPandCore
+cmake --install build --prefix dist
 ```
 
-* Or standalone: `cmake -S example/ArsPandCore -B build-client` (the library is added from `../..`).
-* `-DMUXTUNNEL_STATIC=ON` links a fully static executable (Linux).
-* Android / iOS / Windows: build the library with the platform toolchain (see the top-level
-  README); the application code is the same. On a phone, call the logic of `ClientApplication::run()`
-  from your own thread instead of using the signal handler.
-* TLS needs BoringSSL when building the library (see above); without it `--tls` is refused at start-up.
+In Qt Creator just open `CMakeLists.txt` and pick a kit (desktop, Android, iOS): nothing else is needed
+(CMake 3.22 or newer, git in `PATH`).
+
+| target | result |
+|---|---|
+| `ArsPandCore` | `libArsPandCore.a`: the library (all of `src/` except `main.cpp`) |
+| `ArsPandCoreBundle` | `bundle/libArsPandCore_full.a`: ArsPandCore + netRectorClient + RizWEB + BoringSSL in **one** archive |
+| `ArsPandCoreCli` | command line program (`src/main.cpp`), for tests and servers; not built for Android / iOS |
+
+`cmake --install` produces a prefix an application can use: `lib/libArsPandCore_full.a`, `include/` (ArsPandCore,
+netRectorClient, RizWEB, boringssl) and `lib/cmake/ArsPandCore`, so a CMake application only needs
+`find_package(ArsPandCore REQUIRED)` and `target_link_libraries(app PRIVATE ArsPandCore::ArsPandCore)`
+(see `tests/consume`).
+
+### Dependencies (`cmake/ArsPandDependencies.cmake`)
+
+Each one comes from, in this order: the option, a sibling directory (`../netRectorClient`, `../RizWEB`,
+`../boringssl`), or GitHub (shallow fetch into `.deps/`, shared by all build directories).
+
+| option | meaning |
+|---|---|
+| `-DARSPAND_NETRECTORCLIENT_DIR=` / `-DARSPAND_RIZWEB_DIR=` | use this checkout |
+| `-DARSPAND_NETRECTORCLIENT_REF=` / `-DARSPAND_RIZWEB_REF=` | branch / tag / commit fetched from GitHub (default `master`) |
+| `-DARSPAND_BORINGSSL_DIR=` | BoringSSL **source** checkout; it is patched in place (safe to repeat) and built with the project |
+| `-DARSPAND_BORINGSSL_REF=` | BoringSSL commit fetched from GitHub (default: the commit pinned in `cmake/ArsPandDependencies.cmake`) |
+| `-DARSPAND_BORINGSSL_INCLUDE_DIR=` + `-DARSPAND_BORINGSSL_LIB_DIR=` | an **already built, patched** BoringSSL (e.g. `.../boringssl/build/include` and `.../boringssl/build/x86_64`); configure stops if it is not patched |
+
+The patch is applied by CMake itself (`cmake/PatchBoringSSL.cmake`; also usable alone:
+`cmake -DBORINGSSL_SRC=<dir> -P cmake/PatchBoringSSL.cmake`), before BoringSSL is compiled.
+
+Other options: `ARSPAND_BUILD_CLI`, `ARSPAND_STATIC_CLI` (fully static CLI on Linux), `ARSPAND_BUNDLE`
+(the merged archive, default ON), `ARSPAND_USE_RIZWEB`, `ARSPAND_RIZWEB_ZLIB` (RizWEB uses zlib when found,
+default OFF so the bundle needs no system library), `ARSPAND_MSVC_STATIC_RUNTIME` (default OFF = `/MD`, what Qt's
+MSVC kits use; the application and the library must use the same runtime), `ARSPAND_INSTALL`.
+
+### GitHub workflow (`.github/workflows/build.yml`)
+
+Every push / pull request builds Linux, macOS and Windows for x86_64 and arm64 (six archives, each built
+from scratch with the patched BoringSSL), runs the CLI and links a test application against the installed
+package (`tests/consume`), and uploads `ArsPandCore-<os>-<arch>.tar.gz` / `.zip` as artifacts. A tag `v*`, or
+the manual run with *publish_release*, attaches them to a GitHub release. The arm64 Linux build is a
+cross build (`cmake/toolchains/linux-aarch64.cmake`, clang + the gcc cross libraries, tested under qemu); the
+Windows arm64 and macOS x86_64 builds are cross builds that are not run.
+
+### Other platforms
+
+* Android / iOS: select the kit in Qt Creator, or pass the platform toolchain file; the dependencies are built
+  with the same toolchain (nothing to prepare). The CLI is skipped there.
+* On a phone call the logic of `ClientApplication::run()` from your own thread instead of using the signal handler.
 
 ## Configuration
 

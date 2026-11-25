@@ -4,7 +4,7 @@
 #include "ClientConfig.h"
 #include "CommandLineOutcome.h"
 
-// Command line options of mux-tunnelClient; they override the static defaults.
+// Command line options of ArsPandCore; they override the static defaults.
 class ClientCommandLine {
 public:
     static CommandLineOutcome parse(int argc, char** argv, ClientConfig& config);

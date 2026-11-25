@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// Static defaults of mux-tunnelClient. Edit them here and rebuild, or override any of them
+// Static defaults of ArsPandCore. Edit them here and rebuild, or override any of them
 // at run time with a command line option (see ClientCommandLine).
 namespace DefaultClientConfig {
 
@@ -12,7 +12,7 @@ namespace DefaultClientConfig {
 constexpr const char* ListenAddress = "0.0.0.0";
 constexpr uint16_t ListenPort = 1080;
 
-// Where the tunnels connect to: the CDN edge (or mux-tunnelServer itself when there is no CDN).
+// Where the tunnels connect to: the CDN edge (or ArsPandServer itself when there is no CDN).
 constexpr const char* CdnAddress = "irc.x81.ir";
 constexpr uint16_t CdnPort = 8080;
 
