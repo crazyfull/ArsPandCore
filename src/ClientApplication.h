@@ -11,7 +11,7 @@
 #include <memory>
 #include <mutex>
 
-// Owns the netRectorClient event loop, the local SOCKS5 listener and the tunnel pools of mux-tunnelClient.
+// Owns the netRectorClient event loop, the local SOCKS5 listener and the tunnel pools of ArsPandCore.
 class ClientApplication {
 public:
     explicit ClientApplication(const ClientConfig& config);

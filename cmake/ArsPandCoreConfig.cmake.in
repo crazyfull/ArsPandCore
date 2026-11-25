@@ -1,0 +1,27 @@
+# find_package(ArsPandCore) -> target ArsPandCore::ArsPandCore
+# One static archive (ArsPandCore + netRectorClient + RizWEB + patched BoringSSL) and all the headers
+# an application needs. Prefix layout:  lib/  include/ArsPandCore  include/netRectorClient  include/RizWEB  include/boringssl
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+get_filename_component(_arspand_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+
+find_library(ARSPAND_FULL_LIBRARY NAMES ArsPandCore_full libArsPandCore_full
+    PATHS "${_arspand_prefix}/lib" NO_DEFAULT_PATH)
+if(NOT ARSPAND_FULL_LIBRARY)
+    set(ArsPandCore_FOUND FALSE)
+    set(ArsPandCore_NOT_FOUND_MESSAGE "ArsPandCore_full not found in ${_arspand_prefix}/lib")
+    return()
+endif()
+
+if(NOT TARGET ArsPandCore::ArsPandCore)
+    add_library(ArsPandCore::ArsPandCore STATIC IMPORTED)
+    set_target_properties(ArsPandCore::ArsPandCore PROPERTIES
+        IMPORTED_LOCATION "${ARSPAND_FULL_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_arspand_prefix}/include/ArsPandCore;${_arspand_prefix}/include/netRectorClient@ARSPAND_CONFIG_EXTRA_INCLUDES@"
+        INTERFACE_COMPILE_DEFINITIONS "NETRECTOR_HAS_TLS=1@ARSPAND_CONFIG_EXTRA_DEFINITIONS@"
+        INTERFACE_LINK_LIBRARIES "Threads::Threads@ARSPAND_CONFIG_SYSTEM_LIBS@")
+endif()
+set(ArsPandCore_FOUND TRUE)

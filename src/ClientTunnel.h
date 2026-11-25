@@ -10,7 +10,7 @@
 
 class TunnelPool;
 
-// One mux tunnel connection to mux-tunnelServer (possibly through a CDN).
+// One mux tunnel connection to ArsPandServer (possibly through a CDN).
 //
 // After the TCP connection (and TLS, if enabled later) is up, the websocket-style upgrade request
 // is sent as the very first bytes. Mux frames are neither sent nor interpreted until the server

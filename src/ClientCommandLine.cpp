@@ -126,7 +126,7 @@ void ClientCommandLine::printUsage(const char* program)
     std::fprintf(stderr,
         "usage: %s [options]\n"
         "\n"
-        "Accepts SOCKS5 connections and carries them over mux tunnels to mux-tunnelServer.\n"
+        "Accepts SOCKS5 connections and carries them over mux tunnels to ArsPandServer.\n"
         "\n"
         "options (defaults come from DefaultClientConfig.h):\n"
         "  --listen IP:PORT          local SOCKS5 listener (default %s:%u)\n"
