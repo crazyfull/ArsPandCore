@@ -102,6 +102,12 @@ jobs:
         shell: bash
         run: cmake -S . -B build ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }}
 
+      - name: Configure log (on failure)
+        if: failure()
+        shell: bash
+        run: |
+          grep -n "NETRECTOR_BSSL_RECORD_VERSION" -B5 -A60 build/CMakeFiles/CMakeConfigureLog.yaml | head -150 || true
+
       - name: Build
         shell: bash
         run: cmake --build build --config Release --parallel 4
