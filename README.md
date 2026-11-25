@@ -98,17 +98,26 @@ MSVC kits use; the application and the library must use the same runtime), `ARSP
 
 ### GitHub workflow (`.github/workflows/build.yml`)
 
-Every push / pull request builds Linux, macOS and Windows for x86_64 and arm64 (six archives, each built
-from scratch with the patched BoringSSL), runs the CLI and links a test application against the installed
-package (`tests/consume`), and uploads `ArsPandCore-<os>-<arch>.tar.gz` / `.zip` as artifacts. A tag `v*`, or
-the manual run with *publish_release*, attaches them to a GitHub release. The arm64 Linux build is a
-cross build (`cmake/toolchains/linux-aarch64.cmake`, clang + the gcc cross libraries, tested under qemu); the
-Windows arm64 and macOS x86_64 builds are cross builds that are not run.
+**Manual only**: *Actions → Build → Run workflow* (nothing runs on push or pull request). It builds ten
+targets, each from scratch with the patched BoringSSL:
+
+| platform | architectures |
+|---|---|
+| Linux, macOS, Windows | x86_64, arm64 |
+| Android 5.0+ (API 21, NDK 27) | armeabi-v7a, arm64-v8a, x86, x86_64 |
+
+The desktop jobs run the CLI and link a test application against the installed package (`tests/consume`); every
+job uploads `ArsPandCore-<platform>-<arch>.tar.gz` / `.zip` as an artifact. With *publish_release* the archives are
+also attached to a GitHub release (`release_tag`). The arm64 Linux build is a cross build
+(`cmake/toolchains/linux-aarch64.cmake`, clang + the gcc cross libraries, tested under qemu); Windows arm64,
+macOS x86_64 and the Android builds are cross builds that are only compiled and linked, not run.
 
 ### Other platforms
 
 * Android / iOS: select the kit in Qt Creator, or pass the platform toolchain file; the dependencies are built
-  with the same toolchain (nothing to prepare). The CLI is skipped there.
+  with the same toolchain (nothing to prepare). The CLI is skipped there. Android by hand:
+  `cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21`
+  (ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`; API 21 = Android 5.0).
 * On a phone call the logic of `ClientApplication::run()` from your own thread instead of using the signal handler.
 
 ## Configuration

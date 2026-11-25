@@ -1,6 +1,7 @@
 name: Build
 
-# ArsPandCore as a STATIC library for Linux, Windows and macOS, x86_64 and arm64.
+# ArsPandCore as a STATIC library for Linux, Windows and macOS (x86_64, arm64) and Android 5.0+ (API 21:
+# armeabi-v7a, arm64-v8a, x86, x86_64).
 # Every job builds ArsPandCore together with netRectorClient, RizWEB and the PATCHED BoringSSL
 # (cmake/ArsPandDependencies.cmake fetches and patches them), and publishes
 #   ArsPandCore-<os>-<arch>.tar.gz / .zip
@@ -10,10 +11,7 @@ name: Build
 #     lib/cmake/ArsPandCore/      find_package(ArsPandCore)
 #     bin/ArsPandCoreCli          command line program (Linux: fully static)
 on:
-  push:
-    branches: [master, main]
-    tags: ["v*"]
-  pull_request:
+  # Manual only: Actions -> Build -> Run workflow
   workflow_dispatch:
     inputs:
       publish_release:
@@ -28,9 +26,9 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  NDK_VERSION: "27.2.12479018"     # the NDK netRectorClient's Android app uses
+  ANDROID_API: "21"                # Android 5.0
 
 jobs:
   build:
@@ -74,6 +72,28 @@ jobs:
             run_prefix: skip
             archive: zip
 
+          # Android 5.0+ (minSdk 21). Libraries only: the command line program is not built, nothing is run.
+          - name: android-armeabi-v7a
+            os: ubuntu-24.04
+            android_abi: armeabi-v7a
+            run_prefix: skip
+            archive: tar.gz
+          - name: android-arm64-v8a
+            os: ubuntu-24.04
+            android_abi: arm64-v8a
+            run_prefix: skip
+            archive: tar.gz
+          - name: android-x86
+            os: ubuntu-24.04
+            android_abi: x86
+            run_prefix: skip
+            archive: tar.gz
+          - name: android-x86_64
+            os: ubuntu-24.04
+            android_abi: x86_64
+            run_prefix: skip
+            archive: tar.gz
+
     steps:
       - uses: actions/checkout@v4
 
@@ -82,6 +102,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
+
+      - name: Android NDK
+        if: matrix.android_abi
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          # the toolchain file's arguments, for the configure steps below
+          echo "ANDROID_CONFIGURE=-DCMAKE_TOOLCHAIN_FILE=$ANDROID_HOME/ndk/${NDK_VERSION}/build/cmake/android.toolchain.cmake -DANDROID_ABI=${{ matrix.android_abi }} -DANDROID_PLATFORM=android-${ANDROID_API}" >> "$GITHUB_ENV"
 
       - name: NASM (BoringSSL assembly on Windows x86_64)
         if: matrix.name == 'windows-x86_64'
@@ -100,7 +130,7 @@ jobs:
 
       - name: Configure
         shell: bash
-        run: cmake -S . -B build ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }}
+        run: cmake -S . -B build ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }} ${ANDROID_CONFIGURE:-}
 
       - name: Configure log (on failure)
         if: failure()
@@ -126,8 +156,10 @@ jobs:
       - name: Link an application against the installed package
         shell: bash
         run: |
-          cmake -S tests/consume -B build-consume ${{ matrix.generator }} ${{ matrix.configure }} \
-                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/dist/ArsPandCore-${{ matrix.name }}"
+          # CMAKE_FIND_ROOT_PATH: cross toolchains (Android) only look for packages under their root path
+          cmake -S tests/consume -B build-consume ${{ matrix.generator }} ${{ matrix.configure }} ${ANDROID_CONFIGURE:-} \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/dist/ArsPandCore-${{ matrix.name }}" \
+                -DCMAKE_FIND_ROOT_PATH="$PWD/dist/ArsPandCore-${{ matrix.name }}"
           cmake --build build-consume --config Release
           if [ "${{ matrix.run_prefix }}" != "skip" ]; then
             exe=$(find build-consume -name 'consume' -o -name 'consume.exe' | head -1)
