@@ -1,0 +1,113 @@
+# ArsPandCore
+
+Entry side of the SOCKS5-over-mux tunnel. It listens for SOCKS5 connections (default
+`0.0.0.0:1080`), carries each one over a mux (Yamux) stream to `ArsPandServer`, and relays the
+answers back. Built on netRectorClient (portable `poll()`/`select()` event loop: Linux, Android, iOS/macOS, Windows).
+
+```
+application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServer -> target
+```
+
+* The SOCKS5 greeting is answered locally; the `CONNECT` request and the reply travel through the
+  tunnel, so no extra round trip is added.
+* 1 - 16 tunnels (`--tunnels`, default 1). New connections are spread over the ready tunnels
+  round-robin. A lost tunnel is reconnected automatically (0.5 s, doubling up to 10 s); while no
+  tunnel is ready, new SOCKS5 requests are answered with "general failure".
+* Single event-loop thread. netRectorClient has no timers, so the main loop runs in short slices
+  (`runOnce(100 ms)`) and `TunnelPool::tick()` starts the reconnects that are due. (The netRector
+  version's `--threads` option does not exist here.)
+
+## Handshake
+
+Right after the TCP connection to the CDN (ip:port) is established, and before anything else, the
+client sends the websocket-style upgrade request and waits for the 101 response. Only then are
+Yamux frames exchanged.
+
+```
+GET / HTTP/1.1                                 HTTP/1.1 101 Switching Protocols
+Host: sv1.server.ir                              upgrade: websocket
+Upgrade: websocket                  <--->      Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jzQ=
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jzQ==
+Sec-WebSocket-Version: 13
+```
+
+The request is built from `--host`, `--path`, `--ws-key` and any number of `--header` lines; the
+response must be `101` with the expected `Sec-WebSocket-Accept` (`--ws-accept ""` skips that check).
+
+## TLS (HTTPS)
+
+`--tls` wraps every tunnel in TLS; the websocket-style handshake request is then sent *inside* the
+TLS session (so a CDN sees ordinary HTTPS).
+
+* **No certificate or key is needed on the client.**
+* By default the server certificate is **not verified**: self-signed, expired or mismatching
+  certificates are accepted (this encrypts, but does not authenticate the server). Use
+  `--tls-verify` (system CAs; on iOS and Windows only with `--tls-ca`) or `--tls-ca FILE` (your own
+  CA / the server's certificate) to verify the chain and the host name.
+* `--sni NAME` sets the TLS server name (and the name checked when verifying); default: `--host`; the CDN address (`--cdn`) is never used as the SNI. If both are empty no SNI is sent.
+* `ArsPandServer` (netRector) generates a self-signed certificate when it is started with
+  `--tls` and no `--tls-cert/--tls-key`.
+
+## Build
+
+```sh
+cmake -S . -B build -DBORINGSSL_ROOT=/path/to/boringssl   # BoringSSL optional: without it TLS is off
+# custom layout: -DBORINGSSL_INCLUDE_DIR=<dir with openssl/ssl.h> -DBORINGSSL_LIB_DIR=<dir with libssl.a, libcrypto.a>
+cmake --build build -j
+# -> build/example/ArsPandCore/ArsPandCore
+```
+
+* Or standalone: `cmake -S example/ArsPandCore -B build-client` (the library is added from `../..`).
+* `-DMUXTUNNEL_STATIC=ON` links a fully static executable (Linux).
+* Android / iOS / Windows: build the library with the platform toolchain (see the top-level
+  README); the application code is the same. On a phone, call the logic of `ClientApplication::run()`
+  from your own thread instead of using the signal handler.
+* TLS needs BoringSSL when building the library (see above); without it `--tls` is refused at start-up.
+
+## Configuration
+
+Static defaults live in `src/DefaultClientConfig.h` (edit + rebuild). Every value can be
+overridden at run time:
+
+| option | default | meaning |
+|---|---|---|
+| `--listen IP:PORT` | `0.0.0.0:1080` | local SOCKS5 listener (`127.0.0.1`, `::1` or `localhost`: listens on IPv4 **and** IPv6 loopback, same port) |
+| `--cdn IP:PORT` | `irc.cdn.ir:8080` | where the tunnels connect (CDN edge or the server) |
+| `--host NAME` | `mojz.ir` | `Host` header of the upgrade request |
+| `--path PATH` | `/` | request path |
+| `--ws-key KEY` | `dGhlIHNhbXBsZSBub25jzQ==` | `Sec-WebSocket-Key` (must match the server) |
+| `--ws-accept VALUE` | `dGhlIHNhbXBsZSBub25jzQ=` | expected `Sec-WebSocket-Accept`, empty = no check |
+| `--header LINE` | - | extra request header, repeatable |
+| `--tls` | off | wrap the tunnels in TLS (no cert needed, no verification) |
+| `--tls-verify` / `--tls-ca FILE` | off | verify the server certificate (system CAs / given CA) |
+| `--sni NAME` | `--host` | TLS server name |
+| `--tunnels N` | 1 | number of mux tunnels, 1-16 |
+| `--keepalive SEC` | 30 | mux ping interval, 0 = off |
+| `--handshake-timeout SEC` | 10 | time allowed for connect + handshake |
+| `--max-streams N` | 32768 | concurrent streams per tunnel (keep <= the server's) |
+| `--udp` | off | carry UDP too: UDP-over-TCP (SOCKS5 command 0x05, hev `udp: 'tcp'`) on a separate tunnel |
+| `--udp-idle SEC` | 60 | close the UDP tunnel after SEC without datagrams, 0 = never |
+| `--udp-idle-screen-off SEC` | 15 | same, while `ClientApplication::setScreenOff(true)` is in effect |
+| `--udp-keepalive SEC` | 30 | mux ping interval of the UDP tunnel |
+| `--udp-max-streams N` | 256 | concurrent UDP flows (keep <= the server's `--udp-max-streams`) |
+| `-v` | | debug log |
+
+With `--udp` the UDP tunnel is not part of the `--tunnels` pool: it connects when the first UDP flow arrives,
+uses the same handshake/TLS, and is closed when idle; the next flow reconnects it. Without `--udp` a UDP request
+is answered with "command not supported".
+
+## Source layout
+
+One class or function per file. Classes and enums are `PascalCase`, functions and methods
+`camelCase`.
+
+| file | role |
+|---|---|
+| `main.cpp`, `ClientApplication` | start-up, event loop, listener |
+| `TunnelPool` (+ `TunnelSlot`) | the tunnels: reconnect (tick-driven), round-robin stream assignment |
+| `ClientTunnel` | one tunnel connection: handshake, then Yamux |
+| `WebSocketClientHandshake` | builds the request, validates the 101 response |
+| `LocalSocksConnection` | one SOCKS5 client: greeting, then relay through a stream with back-pressure |
+| `Socks5GreetingParser`, `Socks5Reply` | SOCKS5 pieces needed on the client |
+| `TerminationSignal` | portable Ctrl+C / SIGTERM flag |
+| `ClientConfig`, `DefaultClientConfig.h`, `ClientCommandLine` | configuration |
