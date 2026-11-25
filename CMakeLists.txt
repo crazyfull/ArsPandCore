@@ -40,6 +40,16 @@ option(ARSPAND_USE_RIZWEB "Link RizWEB (part of the core's dependencies)" ON)
 option(ARSPAND_RIZWEB_ZLIB "Let RizWEB use zlib when found (then the application must link zlib too)" OFF)
 option(ARSPAND_INSTALL "Generate the install rules" ON)
 
+# BoringSSL always compiles with -ggdb, which makes a Release build several times bigger (a 4 MB program
+# became 30 MB). Release / MinSizeRel carry no debug info; use RelWithDebInfo or Debug when it is needed.
+if(NOT MSVC)
+    foreach(_config RELEASE MINSIZEREL)
+        foreach(_lang C CXX)
+            string(APPEND CMAKE_${_lang}_FLAGS_${_config} " -g0")
+        endforeach()
+    endforeach()
+endif()
+
 include(cmake/ArsPandDependencies.cmake)
 include(cmake/ArsPandBundle.cmake)
 
