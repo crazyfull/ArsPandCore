@@ -40,5 +40,11 @@ function(arspand_add_bundle target name)
         COMMENT "Merging static libraries into ${out}"
         VERBATIM COMMAND_EXPAND_LISTS)
     add_custom_target(${target} ALL DEPENDS "${out}")
+    # explicit: the generator expressions above do not create target dependencies with every generator
+    foreach(lib ${ARGN})
+        if(TARGET ${lib})
+            add_dependencies(${target} ${lib})
+        endif()
+    endforeach()
     set(ARSPAND_BUNDLE_FILE "${out}" PARENT_SCOPE)
 endfunction()

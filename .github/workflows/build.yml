@@ -49,7 +49,7 @@ jobs:
           # repositories, and a cross build needs no arm64 machine. Linux arm64 is tested under qemu.
           - name: linux-arm64
             os: ubuntu-24.04
-            configure: -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/cmake/toolchains/linux-aarch64.cmake -DARSPAND_STATIC_CLI=ON
+            configure: -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/linux-aarch64.cmake -DARSPAND_STATIC_CLI=ON
             run_prefix: qemu-aarch64-static -L /usr/aarch64-linux-gnu
             archive: tar.gz
           - name: macos-arm64
