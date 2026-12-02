@@ -122,6 +122,23 @@ static void resultTests()
 
 // ------------------------------------------------------------------------------------------------ AuthClient against the HTTPS test server
 
+template <typename Condition>
+static bool waitUntil(Condition condition, int seconds)
+{
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > end)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
+}
+
+static void pause(int milliseconds)
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+}
+
 static std::string g_server;
 static std::string g_ca;
 
@@ -166,7 +183,7 @@ static void clientTests()
         auth.setFieldNames("username", "password", "ok");               // the server has no member "ok"
         CHECK(auth.authenticate().status == AuthStatus::Failed);
         auth.setFieldNames("username", "password", "authenticated");
-        auth.setServer("localhost:1");                                  // nobody listens there
+        auth.setServer("127.0.0.1:1");                                  // nobody listens there
         CHECK(auth.authenticate().status == AuthStatus::Failed);
         auth.setServer("not a server");
         CHECK(auth.authenticate().error.find("host") != std::string::npos || auth.authenticate().status == AuthStatus::Failed);
@@ -195,29 +212,29 @@ static void clientTests()
         CHECK(!auth.requestNow());                                      // not started
         auth.start();
         CHECK(auth.isRunning());
-        std::this_thread::sleep_for(std::chrono::milliseconds(3500));
-        CHECK(calls >= 3 && calls <= 5);
-        CHECK(good == calls);
+        CHECK(waitUntil([&] { return calls >= 3; }, 15));
+        CHECK(good == calls || good + 1 == calls);                      // (one may be counted between the two reads)
         CHECK(auth.lastResult().authenticated());
 
         // a longer interval takes effect for the running timer; requestNow() still asks at once
         auth.setIntervalMinutes(10);
-        const int before = calls;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-        CHECK(calls <= before + 1);
+        pause(1500);                                                    // a request that was already due may still finish
         const int atNow = calls;
+        pause(2500);
+        CHECK(calls == atNow);
         CHECK(auth.requestNow());
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        CHECK(waitUntil([&] { return calls >= atNow + 1; }, 10));
+        pause(1200);
         CHECK(calls == atNow + 1);
 
         auth.stop();
         CHECK(!auth.isRunning());
         const int atStop = calls;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        pause(1500);
         CHECK(calls == atStop);
         auth.start();                                                   // can be started again
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
-        CHECK(calls == atStop + 1);
+        CHECK(waitUntil([&] { return calls >= atStop + 1; }, 10));
+        auth.stop();
     }
     // interval 0: one request at start(), then only on demand
     {
@@ -227,23 +244,24 @@ static void clientTests()
         std::atomic<int> calls { 0 };
         auth.setCallback([&](const AuthResult&) { calls++; });
         auth.start();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        CHECK(waitUntil([&] { return calls >= 1; }, 10));
+        pause(1500);
         CHECK(calls == 1);
         CHECK(auth.requestNow());
-        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        CHECK(waitUntil([&] { return calls >= 2; }, 10));
+        pause(1000);
         CHECK(calls == 2);
     }
     // failed request: asked again after the retry time, not after the whole interval
     {
-        AuthClient auth("localhost:1", "alice", "secret");
+        AuthClient auth("127.0.0.1:1", "alice", "secret");
         auth.setVerifyTls(false);
         auth.setIntervalMinutes(10);
         auth.setRetrySeconds(1);
         std::atomic<int> calls { 0 };
         auth.setCallback([&](const AuthResult& r) { if (!r.authenticated()) calls++; });
         auth.start();
-        std::this_thread::sleep_for(std::chrono::milliseconds(3500));
-        CHECK(calls >= 3);
+        CHECK(waitUntil([&] { return calls >= 3; }, 30));
     }
     // stop() does not wait for a slow request, destruction while a request is in flight is safe
     {

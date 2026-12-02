@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""HTTPS test server for AuthClient: starts it with a self-signed CA / certificate, runs
-`ArsPandCoreTests --https localhost:<port> <ca.pem>` against it and checks what the server received.
+"""HTTPS test server for AuthClient: starts it with a self-signed certificate, runs
+`ArsPandCoreTests --https 127.0.0.1:<port> <server.pem>` against it and checks what the server received.
 usage: authServerTest.py <path to ArsPandCoreTests>"""
 import json
 import os
@@ -72,14 +72,14 @@ def main():
     tests = sys.argv[1]
     work = tempfile.mkdtemp()
     try:
-        run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", work + "/ca.key", "-out", work + "/ca.pem",
-             "-days", "2", "-subj", "/CN=Test CA", "-addext", "basicConstraints=critical,CA:TRUE"])
-        run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", work + "/server.key", "-out", work + "/server.csr",
-             "-subj", "/CN=localhost"])
-        with open(work + "/ext.cnf", "w") as handle:
-            handle.write("subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n")
-        run(["openssl", "x509", "-req", "-in", work + "/server.csr", "-CA", work + "/ca.pem", "-CAkey", work + "/ca.key",
-             "-CAcreateserial", "-out", work + "/server.pem", "-days", "2", "-extfile", work + "/ext.cnf"])
+        # One self-signed certificate (a config file: works with OpenSSL and LibreSSL alike); it is also the CA file
+        # of the client: a self-signed certificate is its own trust anchor.
+        with open(work + "/cert.cnf", "w") as handle:
+            handle.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n"
+                         "[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n"
+                         "keyUsage=digitalSignature,keyCertSign\n")
+        run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-keyout", work + "/server.key",
+             "-out", work + "/server.pem", "-days", "2", "-config", work + "/cert.cnf"])
 
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(work + "/server.pem", work + "/server.key")
@@ -89,7 +89,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]
 
-        result = subprocess.run([tests, "--https", "localhost:%d" % port, work + "/ca.pem"], timeout=120)
+        result = subprocess.run([tests, "--https", "127.0.0.1:%d" % port, work + "/server.pem"], timeout=120)
         server.shutdown()
         if problems:
             print("server side problems:", *problems, sep="\n  ")
