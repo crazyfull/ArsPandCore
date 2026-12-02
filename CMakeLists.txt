@@ -38,6 +38,7 @@ option(ARSPAND_STATIC_CLI "Link the command line program fully static (Linux)" O
 option(ARSPAND_BUNDLE "Also produce one merged archive with all dependencies" ON)
 option(ARSPAND_USE_RIZWEB "Link RizWEB (part of the core's dependencies)" ON)
 option(ARSPAND_RIZWEB_ZLIB "Let RizWEB use zlib when found (then the application must link zlib too)" OFF)
+option(ARSPAND_BUILD_TESTS "Build the tests (ctest)" OFF)
 option(ARSPAND_INSTALL "Generate the install rules" ON)
 
 # BoringSSL always compiles with -ggdb, which makes a Release build several times bigger (a 4 MB program
@@ -68,7 +69,13 @@ set(ARSPAND_LIBRARY_SOURCES
     src/splitHostPort.cpp
     src/raiseFileDescriptorLimit.cpp
     src/TerminationSignal.cpp
+    src/JsonValue.cpp
+    src/AuthResult.cpp
+    src/buildServerUrl.cpp
 )
+if(ARSPAND_USE_RIZWEB)
+    list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp)     # the HTTP client is RizWEB's
+endif()
 file(GLOB ARSPAND_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 
 add_library(ArsPandCore STATIC ${ARSPAND_LIBRARY_SOURCES} ${ARSPAND_HEADERS})
@@ -93,6 +100,21 @@ if(ARSPAND_BUILD_CLI)
     target_link_libraries(ArsPandCoreCli PRIVATE ArsPandCore)
     if(ARSPAND_STATIC_CLI AND UNIX AND NOT APPLE AND NOT ANDROID)
         target_link_options(ArsPandCoreCli PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------- tests
+if(ARSPAND_BUILD_TESTS)
+    enable_testing()
+    add_executable(ArsPandCoreTests tests/ArsPandCoreTests.cpp)
+    target_link_libraries(ArsPandCoreTests PRIVATE ArsPandCore)
+    add_test(NAME unit COMMAND ArsPandCoreTests)
+    if(ARSPAND_USE_RIZWEB)
+        find_package(Python3 COMPONENTS Interpreter)
+        if(Python3_FOUND)
+            add_test(NAME auth_client_https
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/authServerTest.py" "$<TARGET_FILE:ArsPandCoreTests>")
+        endif()
     endif()
 endif()
 

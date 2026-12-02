@@ -120,6 +120,45 @@ macOS x86_64 and the Android builds are cross builds that are only compiled and 
   (ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`; API 21 = Android 5.0).
 * On a phone call the logic of `ClientApplication::run()` from your own thread instead of using the signal handler.
 
+## Authentication client (`AuthClient`)
+
+Sends the user name and password to the server and reads the JSON answer, once or on a timer. The HTTP part is
+RizWEB's `HTTPFetcher` (HTTPS, certificate and host name verified, DNS failover); the header needs nothing but the C++
+standard library, so every application layer (Android JNI, Swift, Qt, Windows) can include it.
+
+```cpp
+#include "AuthClient.h"
+
+AuthClient auth("example.com:8443", "user", "password");   // server: host, host:port (default 443) or https://host[:port]/path
+auth.setIntervalMinutes(10);                                // repeat every 10 minutes (default 5; 0 = only start() / requestNow())
+auth.setCallback([](const AuthResult& result) {             // every finished request, on the client's thread
+    if (result.authenticated()) {
+        std::string json = result.json;                      // the answer as text: hand it to the app / UI as it is
+        auto dns = result.data.path("settings.dns.0").asString();   // or read it here
+    }
+});
+auth.start();                                               // first request now, then every interval
+// ... auth.requestNow(); auth.setIntervalMinutes(30); auth.setCredentials(u, p); auth.lastResult(); auth.stop();
+AuthResult r = auth.authenticate();                         // or one blocking request, no timer
+```
+
+* Request: `POST <server>`, `Content-Type: application/json`, body `{"username":"...","password":"..."}`.
+* Answer: a JSON object with the boolean `authenticated` (a JSON string `"true"` / `"false"` is accepted too); `true` with an
+  HTTP 2xx status means the user is valid, `false` means rejected, and every other answer (no connection, timeout, HTTP
+  error, not JSON, member missing) is a failed request with `AuthResult::error`. Everything else in the object (settings,
+  configs, ...) is in `result.data` (`JsonValue`: `[]`, `path("a.b.0")`, `asString/asInt/asBool/asDouble`, `dump()`)
+  and, as text, in `result.json`.
+* `setFieldNames(userField, passwordField, authField)` changes the three member names.
+* `AuthStatus`: `Authenticated`, `Rejected`, `Failed`. A failed request is repeated after `setRetrySeconds` (default 30)
+  instead of after the whole interval; `setTimeoutSeconds` (default 20) limits one request.
+* The certificate must be valid (`setCaFile` for a private CA); `setVerifyTls(false)` is for tests only: the password
+  is in the request. Redirects are not followed, the password is never logged and never kept in a result.
+* Callbacks run on the client's thread: keep them short, and call `stop()` / destroy the client from another thread
+  (on Android attach the thread to the JVM before calling Java from the callback).
+* `JsonValue` (parse, read, build, `dump`) is public as well: `JsonValue::parse(text, value, error)`.
+* Needs RizWEB (`ARSPAND_USE_RIZWEB`, on by default). Tests: `-DARSPAND_BUILD_TESTS=ON`, then `ctest` (unit tests and an
+  HTTPS test server written in Python; needs `openssl` and `python3`, otherwise the server part is skipped).
+
 ## Configuration
 
 Static defaults live in `src/DefaultClientConfig.h` (edit + rebuild). Every value can be
