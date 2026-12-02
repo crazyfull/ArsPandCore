@@ -74,7 +74,7 @@ set(ARSPAND_LIBRARY_SOURCES
     src/buildServerUrl.cpp
 )
 if(ARSPAND_USE_RIZWEB)
-    list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp)     # the HTTP client is RizWEB's
+    list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp src/buildAuthRequest.cpp)     # the HTTP client is RizWEB's
 endif()
 file(GLOB ARSPAND_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 
