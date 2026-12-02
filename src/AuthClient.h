@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 
 // Sends the user name and password to the server, as JSON with HTTP POST over HTTPS (RizWEB's HTTP client), and
 // reads the JSON answer: whether they are valid, and with that the settings / configs the server hands out.
@@ -22,8 +23,9 @@
 //   });
 //   auth.start();                                                 // first request now, then every interval
 //
-// Everything is thread safe. Callbacks run on the client's worker thread (or on the caller's thread for
-// authenticate()); keep them short, and do not call stop() or destroy the client inside them.
+// Every function can be called from any thread: the settings are changed under one lock and the timer thread
+// works on a copy of them per request. Callbacks run on the timer thread (on the caller's thread for
+// authenticate()); keep them short, and do not destroy the client inside them.
 // The password is only sent to the server; it is never logged or kept in an AuthResult.
 class AuthClient
 {
@@ -65,8 +67,15 @@ public:
     std::string lastJson() const;       // the latest answer as text ("" before the first answer)
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> m_impl;
+    struct State;           // settings, callback and latest result: one lock, shared with the timer thread
+    struct Http;            // RizWEB's HTTP client (kept out of this header)
+
+    AuthResult exchange(bool abortOnStop);
+    void timerLoop();
+
+    std::shared_ptr<State> m_state;
+    std::unique_ptr<Http> m_http;
+    std::thread m_timer;
 };
 
 #endif // AUTHCLIENT_H
