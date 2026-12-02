@@ -34,7 +34,8 @@ static bool parses(const std::string& text, JsonValue& value)
 static void jsonTests()
 {
     JsonValue v;
-    CHECK(parses(R"({"a":1,"b":[true,null,"x"],"c":{"d":-2.5e1},"e":"\u00e9\ud83d\ude00\n"})", v));
+    // (surrogate pair escapes are built from pieces: MSVC rejects them inside a raw string literal)
+    CHECK(parses(R"({"a":1,"b":[true,null,"x"],"c":{"d":-2.5e1},"e":"\u00e9)" R"(\u)" "d83d" R"(\u)" "de00" R"(\n"})", v));
     CHECK(v.isObject() && v.size() == 4);
     CHECK(v["a"].asInt() == 1);
     CHECK(v["b"][0].asBool() && v["b"][1].isNull() && v["b"][2].asString() == "x");
@@ -131,6 +132,8 @@ static void clientTests()
         AuthClient auth(g_server, "alice", "p\"a\\ss\xC3\xA9 w\n");
         auth.setCaFile(g_ca);
         const AuthResult r = auth.authenticate();
+        if (r.status != AuthStatus::Authenticated)
+            std::printf("  verified request: http %d, error: %s\n", r.httpStatus, r.error.c_str());
         CHECK(r.status == AuthStatus::Authenticated);
         CHECK(r.httpStatus == 200);
         CHECK(r.data.path("settings.dns.0").asString() == "1.1.1.1");
