@@ -7,14 +7,13 @@
 // thread takes a snapshot (a plain copy) per request, so a setting never changes in the middle of one.
 struct AuthSettings
 {
-    std::string server;
+    std::string server;                             // what the user typed: host, host:port or https://host[:port][/prefix]
     std::string user;
     std::string password;
-    std::string userField = "username";             // member names of the JSON request / answer
-    std::string passwordField = "password";
-    std::string authField = "authenticated";
-    unsigned intervalSeconds = 300;                 // 0: no timer
-    unsigned retrySeconds = 30;                     // after a failed request; 0: wait for the interval
+    std::string seller;                             // only after a 409 seller_required
+    unsigned intervalSeconds = 0;                   // 0: follow the server (settings.refreshIntervalSeconds, default 1800)
+    unsigned retrySeconds = 30;                     // first wait after a failure; then x2, x4, x10 (30 s, 1 min, 2 min, 5 min)
+    unsigned minGapSeconds = 10;                    // never more than one sync per this time
     unsigned timeoutSeconds = 20;
     bool verifyTls = true;
 };
