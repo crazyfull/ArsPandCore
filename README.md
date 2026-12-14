@@ -120,44 +120,45 @@ macOS x86_64 and the Android builds are cross builds that are only compiled and 
   (ABIs: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`; API 21 = Android 5.0).
 * On a phone call the logic of `ClientApplication::run()` from your own thread instead of using the signal handler.
 
-## Authentication client (`AuthClient`)
+## Account and apps
 
-Sends the user name and password to the server and reads the JSON answer, once or on a timer. The HTTP part is
-RizWEB's `HTTPFetcher` (HTTPS, certificate and host name verified, DNS failover); the header needs nothing but the C++
-standard library, so every application layer (Android JNI, Swift, Qt, Windows) can include it.
+`AuthClient` is the client of the MikroBase "VPN app API" (`/api/client/v1/sync`, `/api/client/v1/notices/seen`): it signs the
+user in, keeps the account, settings, VPN servers and notices (`VpnData`), and repeats the request on a timer with the retry rules of
+the API. The HTTP part is RizWEB's `HTTPFetcher` (HTTPS only, certificate and host name verified, redirects not followed).
 
 ```cpp
 #include "AuthClient.h"
 
-AuthClient auth("example.com:8443", "user", "password");   // server: host, host:port (default 443) or https://host[:port]/path
-auth.setIntervalMinutes(10);                                // repeat every 10 minutes (default 5; 0 = only start() / requestNow())
-auth.setCallback([](const AuthResult& result) {             // every finished request, on the client's thread
-    if (result.authenticated()) {
-        std::string json = result.json;                      // the answer as text: hand it to the app / UI as it is
-        auto dns = result.data.path("settings.dns.0").asString();   // or read it here
-    }
+AuthClient client("vpn.shop-a.com", "ali", "secret");    // host, host:port or https://host[:port][/prefix]
+client.setCallback([&](const AuthResult& result) {       // every finished sync, on the client's thread
+    if (result.ok() && result.dataChanged)
+        use(client.data().configs);                       // or client.dataJson() for the UI layer
+    else if (result.status == AuthStatus::InvalidCredentials)
+        askForANewPassword();                             // the client already deleted its configs / settings / notices
 });
-auth.start();                                               // first request now, then every interval
-// ... auth.requestNow(); auth.setIntervalMinutes(30); auth.setCredentials(u, p); auth.lastResult(); auth.stop();
-AuthResult r = auth.authenticate();                         // or one blocking request, no timer
+client.start();                                          // first sync now, then every refreshIntervalSeconds of the server
 ```
 
-* Request: `POST <server>`, `Content-Type: application/json`, body `{"username":"...","password":"..."}`.
-* Answer: a JSON object with the boolean `authenticated` (a JSON string `"true"` / `"false"` is accepted too); `true` with an
-  HTTP 2xx status means the user is valid, `false` means rejected, and every other answer (no connection, timeout, HTTP
-  error, not JSON, member missing) is a failed request with `AuthResult::error`. Everything else in the object (settings,
-  configs, ...) is in `result.data` (`JsonValue`: `[]`, `path("a.b.0")`, `asString/asInt/asBool/asDouble`, `dump()`)
-  and, as text, in `result.json`.
-* `setFieldNames(userField, passwordField, authField)` changes the three member names.
-* `AuthStatus`: `Authenticated`, `Rejected`, `Failed`. A failed request is repeated after `setRetrySeconds` (default 30)
-  instead of after the whole interval; `setTimeoutSeconds` (default 20) limits one request.
-* The certificate must be valid (`setCaFile` for a private CA); `setVerifyTls(false)` is for tests only: the password
-  is in the request. Redirects are not followed, the password is never logged and never kept in a result.
-* Callbacks run on the client's thread: keep them short, and call `stop()` / destroy the client from another thread
-  (on Android attach the thread to the JVM before calling Java from the callback).
-* `JsonValue` (parse, read, build, `dump`) is public as well: `JsonValue::parse(text, value, error)`.
-* Needs RizWEB (`ARSPAND_USE_RIZWEB`, on by default). Tests: `-DARSPAND_BUILD_TESTS=ON`, then `ctest` (unit tests and an
-  HTTPS test server written in Python; needs `openssl` and `python3`, otherwise the server part is skipped).
+Then `makeClientConfig(config, base, tunnelConfig, error)` (`VpnConfigAdapter.h`) turns a server of the list into the
+configuration of `ClientApplication`: host, port, TCP or TLS with the right SNI, the Base64 handshake header sent as it is, UDP over TCP, tunnels.
+
+**The apps use the C API** (`ArsPandCore.h`, plain C, JSON for the data): `arspand_auth_*` for the account and
+`arspand_core_*` for the tunnel. **Full guide for the Android and iOS apps (architecture, life cycle, JNI and Swift sketches, rules, repositories):
+[docs/ArsPandCore.md](docs/ArsPandCore.md).**
+
+* Statuses (`AuthStatus`): `Ok`, `InvalidCredentials` (401: data deleted), `AccountDisabled` (403), `SellerRequired` (409: `setSeller`),
+  `TooManyAttempts` (429), `BadRequest` (400), `ServerError` (5xx and anything undefined), `NetworkError` (no connection, TLS, timeout,
+  not JSON). Only `InvalidCredentials` deletes the data.
+* Timer: the server's `refreshIntervalSeconds` (override: `setIntervalSeconds`); failures are retried after 30 s, 1, 2, 5 min
+  (`setRetrySeconds` = the first wait), 429 waits at least 5 min, never more than one sync per 10 s (`setMinGapSeconds`); a refusal (401 / 409)
+  waits for new input (`setCredentials`, `setSeller`, `setServer`).
+* The etag of the data it holds is sent; `restoreData` / `dataJson` save and load the state (the password is never in it).
+* Notices: `noticesToShow()` (not ended, not shown in this run), `markNoticesShown(ids)` (reported in the background, re-sent after a failure).
+* The certificate must be valid (`setCaFile` for a private CA; **iOS and Windows have no system CA directory: give a PEM bundle**).
+  `setVerifyTls(false)` is for tests only. The password is never logged and never kept in a result.
+* Callbacks run on the client's thread: keep them short, and call `stop()` / destroy the client from another thread.
+* Needs RizWEB (`ARSPAND_USE_RIZWEB`, on by default). Tests: `-DARSPAND_BUILD_TESTS=ON`, then `ctest` (unit tests, and an HTTPS test server
+  written in Python that plays the API; needs `openssl` and `python3`, otherwise that part is skipped).
 
 ## Configuration
 
@@ -206,3 +207,6 @@ One class or function per file. Classes and enums are `PascalCase`, functions an
 | `Socks5GreetingParser`, `Socks5Reply` | SOCKS5 pieces needed on the client |
 | `TerminationSignal` | portable Ctrl+C / SIGTERM flag |
 | `ClientConfig`, `DefaultClientConfig.h`, `ClientCommandLine` | configuration |
+| `ArsPandCore.h`, `ArsPandCoreApi.cpp` | the C API of the apps |
+| `AuthClient`, `AuthResult`, `AuthSettings`, `buildAuthRequest`, `buildEndpointUrl` | the sync client |
+| `VpnData`, `VpnConfigAdapter` | account / servers / notices model; server -> tunnel configuration |

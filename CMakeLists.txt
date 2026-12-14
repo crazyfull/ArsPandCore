@@ -71,10 +71,12 @@ set(ARSPAND_LIBRARY_SOURCES
     src/TerminationSignal.cpp
     src/JsonValue.cpp
     src/AuthResult.cpp
-    src/buildServerUrl.cpp
+    src/buildEndpointUrl.cpp
+    src/VpnData.cpp
+    src/VpnConfigAdapter.cpp
 )
 if(ARSPAND_USE_RIZWEB)
-    list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp src/buildAuthRequest.cpp)     # the HTTP client is RizWEB's
+    list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp src/buildAuthRequest.cpp src/ArsPandCoreApi.cpp)     # the HTTP client is RizWEB's
 endif()
 file(GLOB ARSPAND_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 

@@ -1,4 +1,4 @@
-#include "buildServerUrl.h"
+#include "buildEndpointUrl.h"
 
 #include <cctype>
 
@@ -19,7 +19,7 @@ bool validPort(const std::string& text)
 
 } // namespace
 
-bool buildServerUrl(const std::string& server, std::string& url, std::string& error)
+bool buildEndpointUrl(const std::string& server, const std::string& endpoint, std::string& url, std::string& error)
 {
     size_t first = 0;
     size_t last = server.size();
@@ -29,22 +29,30 @@ bool buildServerUrl(const std::string& server, std::string& url, std::string& er
         last--;
     std::string text = server.substr(first, last - first);
 
-    std::string scheme = "https://";
     if (text.compare(0, 8, "https://") == 0) {
         text.erase(0, 8);
-    } else if (text.compare(0, 7, "http://") == 0) {
-        scheme = "http://";
-        text.erase(0, 7);
     } else if (text.find("://") != std::string::npos) {
-        error = "only http:// and https:// addresses are supported";
+        error = text.compare(0, 7, "http://") == 0 ? "the address must be https:// (the password must not travel in clear text)"
+                                                      : "only https:// addresses are supported";
         return false;
     }
 
-    // authority = host[:port], then an optional path
+    // authority = host[:port], then an optional path prefix
     const size_t slash = text.find_first_of("/?#");
     const std::string authority = text.substr(0, slash);
-    std::string rest = slash == std::string::npos ? std::string() : text.substr(slash);
-
+    std::string path = slash == std::string::npos ? std::string() : text.substr(slash);
+    if (path.find_first_of("?#") != std::string::npos) {
+        error = "the address must not contain '?' or '#'";
+        return false;
+    }
+    while (!path.empty() && path.back() == '/')
+        path.pop_back();
+    for (const char c : path) {
+        if (static_cast<unsigned char>(c) <= ' ') {
+            error = "the address must not contain spaces";
+            return false;
+        }
+    }
     if (authority.empty()) {
         error = "the server address has no host";
         return false;
@@ -94,6 +102,6 @@ bool buildServerUrl(const std::string& server, std::string& url, std::string& er
         return false;
     }
 
-    url = scheme + host + (port.empty() ? "" : ":" + port) + rest;
+    url = "https://" + host + (port.empty() ? "" : ":" + port) + path + endpoint;
     return true;
 }

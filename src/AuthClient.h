@@ -2,31 +2,36 @@
 #define AUTHCLIENT_H
 
 #include "AuthResult.h"
+#include "VpnData.h"
 
 #include <functional>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
-// Sends the user name and password to the server, as JSON with HTTP POST over HTTPS (RizWEB's HTTP client), and
-// reads the JSON answer: whether they are valid, and with that the settings / configs the server hands out.
-// It can repeat the request by itself on a timer.
+// The client of the MikroBase "VPN app API" (https://.../api/client/v1/*), built on RizWEB's HTTP client.
+// One request, `sync`, signs the user in and brings the account, settings, VPN servers (configs) and notices; the
+// client keeps them (data()), repeats the request on a timer and follows the rules of the document:
+//   - the URL is what the user typed + /api/client/v1/sync; only https; the host name is never rewritten
+//   - the etag of the data it holds is sent; only a "changed" answer replaces settings, configs and notices
+//   - 401 invalid_credentials: the configs / settings / notices are deleted and the timer stops trying the old password
+//   - every other failure keeps the data; failures are retried after 30 s, 1 min, 2 min, 5 min; 429: at least 5 min;
+//     never more than one sync per 10 s; 409 seller_required waits for setSeller()
+//   - the timer period is settings.refreshIntervalSeconds of the server (unless setIntervalSeconds() overrides it)
 //
-//   request   POST <server>   Content-Type: application/json   {"username": "...", "password": "..."}
-//   answer    {"authenticated": true, ... settings, configs ...}        (member names: see setFieldNames)
-//
-//   AuthClient auth("example.com:8443", "user", "password");     // server: host, host:port (default 443) or a URL
-//   auth.setIntervalMinutes(10);                                  // repeat every 10 minutes (default 5, 0 = only on demand)
-//   auth.setCallback([](const AuthResult& result) {               // runs on the client's own thread
-//       if (result.authenticated())
-//           use(result.json);                                     // the answer as text, for the application (Java / Swift / Qt ...)
+//   AuthClient client("vpn.shop-a.com", "ali", "secret");        // host, host:port or https://host[:port][/prefix]
+//   client.setCallback([](const AuthResult& result) {           // every finished request, on the client's thread
+//       if (result.ok() && result.dataChanged)
+//           show(client.data().configs);                         // or client.dataJson() for the UI layer
+//       else if (result.status == AuthStatus::InvalidCredentials)
+//           askForANewPassword();
 //   });
-//   auth.start();                                                 // first request now, then every interval
+//   client.start();                                              // first sync now, then every refresh interval
 //
-// Every function can be called from any thread: the settings are changed under one lock and the timer thread
-// works on a copy of them per request. Callbacks run on the timer thread (on the caller's thread for
-// authenticate()); keep them short, and do not destroy the client inside them.
-// The password is only sent to the server; it is never logged or kept in an AuthResult.
+// Every function can be called from any thread: the settings are changed under one lock and the timer thread works on a
+// copy of them per request. Callbacks run on the timer thread (on the caller's thread for sync()); keep them short, and do
+// not destroy the client inside them. The password is only sent to the server: never logged, never kept in a result.
 class AuthClient
 {
 public:
@@ -37,40 +42,55 @@ public:
     AuthClient(const AuthClient&) = delete;
     AuthClient& operator=(const AuthClient&) = delete;
 
-    // ---- settings (take effect with the next request; the interval also changes the running timer)
+    // Import step 1: is |server| an acceptable address (https, a host, a valid port)? Fills |error| when not.
+    static bool checkServer(const std::string& server, std::string& error);
+
+    // ---- settings (take effect with the next request)
     void setServer(const std::string& server);
-    void setCredentials(const std::string& user, const std::string& password);
-    void setIntervalMinutes(unsigned minutes);              // default 5; 0 = no timer, only start() / requestNow()
-    void setIntervalSeconds(unsigned seconds);              // same, finer
-    unsigned intervalSeconds() const;
-    void setRetrySeconds(unsigned seconds);                 // after a Failed request, ask again after this time instead of waiting for
-                                                            // the whole interval (default 30, 0 = wait for the interval)
+    void setCredentials(const std::string& user, const std::string& password);     // also lets a timer that waits for a new password try again
+    void setSeller(const std::string& seller);              // after a SellerRequired answer; sent with every later call
+    void setIntervalSeconds(unsigned seconds);              // 0 (default): follow the server's refreshIntervalSeconds (300..86400, default 1800)
+    void setIntervalMinutes(unsigned minutes);              // same, in minutes
+    unsigned intervalSeconds() const;                       // the override (0 = follows the server)
+    void setRetrySeconds(unsigned seconds);                 // first wait after a failure (default 30; then x2, x4, x10)
+    void setMinGapSeconds(unsigned seconds);                // between two syncs of the timer (default 10, 0 = no limit)
     void setTimeoutSeconds(unsigned seconds);               // one request: connect + TLS + answer (default 20)
-    void setVerifyTls(bool verify);                         // default true: the certificate and host name must be valid. The password
-                                                            // travels in the request: switch this off for tests only
+    void setVerifyTls(bool verify);                         // default true. The password travels in the request: switch off for tests only
     void setCaFile(const std::string& pemFile);             // private CA bundle instead of the system roots (before the first request)
-    // Names of the JSON members: the user name and password in the request, the validity flag in the answer.
-    void setFieldNames(const std::string& userField, const std::string& passwordField, const std::string& authField);
-    void setCallback(Callback callback);                    // every finished request (also failed ones)
+    void setCallback(Callback callback);                    // every finished sync (also failed ones)
 
     // ---- timer
-    void start();                       // first request at once, then one per interval; does nothing when running
+    void start();                       // first sync at once, then one per interval; does nothing when running
     void stop();                        // stops the timer; a request in flight is abandoned
     bool isRunning() const;
-    bool requestNow();                  // asks the timer thread for an immediate request; false when not started
+    bool requestNow();                  // asks the timer thread for an immediate sync (at most one per minimum gap); false when not started
 
-    // ---- one request, from the calling thread (blocks until the answer, an error or the timeout)
-    AuthResult authenticate();
+    // ---- one sync, from the calling thread (blocks until the answer, an error or the timeout). Import: call it
+    // without data, then save URL, user name, password (secure storage) and dataJson() when the result is Ok.
+    AuthResult sync();
 
-    // ---- latest result
-    AuthResult lastResult() const;      // status Failed with error "no request yet" before the first one
-    std::string lastJson() const;       // the latest answer as text ("" before the first answer)
+    // ---- the data of the latest answers
+    VpnData data() const;               // a copy: account, settings, configs, notices, etag
+    std::string dataJson() const;       // the same as text (the shape of the server's "data" object): for the UI layer and for saving
+    bool restoreData(const std::string& json, std::string& error);     // loads a saved dataJson(): the next sync sends its etag
+    void clearData();                   // forget everything (the etag too): the next sync brings it all again
+    AuthResult lastResult() const;      // status NetworkError with error "no request yet" before the first one
+    std::string lastJson() const;       // the body of the latest answer as received ("" before the first)
+
+    // ---- notices
+    // The notices to show now, oldest id first: not ended (endsAt against the server's clock), not shown in this run.
+    std::vector<VpnNotice> noticesToShow() const;
+    // Call when a notice is displayed on the screen (not when it is downloaded): remembers it for this run and sends
+    // notices/seen in the background (kept and re-sent after the next successful sync when it fails).
+    void markNoticesShown(const std::vector<long long>& ids);
+    bool flushNoticesSeen();            // sends the pending ids now, from the calling thread; true when nothing is left
 
 private:
-    struct State;           // settings, callback and latest result: one lock, shared with the timer thread
+    struct State;           // settings, data, callback and latest result: one lock, shared with the timer thread
     struct Http;            // RizWEB's HTTP client (kept out of this header)
 
-    AuthResult exchange(bool abortOnStop);
+    AuthResult exchange(bool fromTimer);
+    bool sendSeen(bool fromTimer);
     void timerLoop();
 
     std::shared_ptr<State> m_state;

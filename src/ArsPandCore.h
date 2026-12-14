@@ -1,0 +1,110 @@
+#ifndef ARSPANDCORE_H
+#define ARSPANDCORE_H
+
+/* ArsPandCore: the C API for the apps (Android JNI, iOS / Swift, Windows, Qt).
+ *
+ * Plain C, so every language can call it. Strings are UTF-8. A string returned as `char*` belongs to the caller: free it
+ * with arspand_free(). Handles are created and destroyed by the caller. The functions are thread-safe unless noted.
+ *
+ *   1. ArsPandAuth   the account: sign in to the MikroBase server (sync), keep the settings / servers / notices, refresh on a timer
+ *   2. ArsPandCore   the tunnel: connects to one of the servers and listens for SOCKS5 on the phone (hev-socks5-tunnel connects to it)
+ *
+ * The data of the server is handed to the application as JSON (arspand_auth_data_json): its shape is the "data" object of the
+ * server's answer, see docs/ArsPandCore.md. The auth part needs the library to be built with RizWEB (ARSPAND_USE_RIZWEB, on by default).
+ */
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ARSPAND_API_VERSION 1
+
+/* result of a sync (the status of the callback and of arspand_auth_sync) */
+enum {
+    ARSPAND_OK = 0,                     /* 200: the data is in arspand_auth_data_json() */
+    ARSPAND_INVALID_CREDENTIALS = 1,    /* 401: wrong user name / password; the configs, settings and notices were deleted */
+    ARSPAND_ACCOUNT_DISABLED = 2,       /* 403: switched off by the seller; keep the data, show the message */
+    ARSPAND_SELLER_REQUIRED = 3,        /* 409: ask for the seller name, arspand_auth_set_seller(), sync again */
+    ARSPAND_TOO_MANY_ATTEMPTS = 4,      /* 429: wait several minutes */
+    ARSPAND_BAD_REQUEST = 5,            /* 400: a bug of the application */
+    ARSPAND_SERVER_ERROR = 6,           /* 5xx or an answer the API does not define: keep the data, retry later */
+    ARSPAND_NETWORK_ERROR = 7           /* no connection, timeout, TLS error, not JSON: keep the data, retry later */
+};
+
+int arspand_api_version(void);                      /* ARSPAND_API_VERSION of the library: compare with the header you compiled against */
+void arspand_free(void* pointer);                   /* frees what a function returned (NULL is fine) */
+const char* arspand_last_error(void);               /* why the last call of this thread failed; valid until its next call */
+
+/* The log of the library (level: 0 error, 1 warning, 2 info, 3 debug). Set it before anything else; it is called from
+ * the library's threads. NULL switches the log off. */
+void arspand_set_log_handler(void (*handler)(int level, const char* message));
+
+/* ------------------------------------------------------------------------------------------------ ArsPandAuth */
+
+typedef struct ArsPandAuth ArsPandAuth;
+
+/* Called on the library's thread after every finished sync of the timer (not for arspand_auth_sync). |message| is the text to show
+ * (the server's, or ours), "" when status is ARSPAND_OK; it is valid during the call only. When |data_changed| is set the
+ * settings / configs / notices are new: read them with arspand_auth_data_json(). |data_cleared|: they were deleted (401). Keep it short;
+ * do not destroy the handle inside it. On Android attach the thread to the JVM first (JavaVM::AttachCurrentThread). */
+typedef void (*ArsPandAuthCallback)(void* context, int status, int http_status, int data_changed, int data_cleared, const char* message);
+
+/* Import step 1: is |server| an acceptable address (https, a host, a valid port)? 1 = yes; 0 = no, arspand_last_error() says why. */
+int arspand_auth_check_server(const char* server);
+
+/* |server| is what the user typed: host, host:port or https://host[:port][/prefix]. NULL on error (arspand_last_error). */
+ArsPandAuth* arspand_auth_create(const char* server, const char* user, const char* password);
+void arspand_auth_destroy(ArsPandAuth* auth);       /* stops the timer; do not call it from the callback */
+
+void arspand_auth_set_callback(ArsPandAuth* auth, ArsPandAuthCallback callback, void* context);
+void arspand_auth_set_server(ArsPandAuth* auth, const char* server);
+void arspand_auth_set_credentials(ArsPandAuth* auth, const char* user, const char* password);   /* also lets a timer that waits for a new password try again */
+void arspand_auth_set_seller(ArsPandAuth* auth, const char* seller);
+void arspand_auth_set_interval_seconds(ArsPandAuth* auth, unsigned seconds);    /* 0 (default): the server's refreshIntervalSeconds */
+void arspand_auth_set_ca_file(ArsPandAuth* auth, const char* pem_file);         /* iOS and Windows have no system CA directory: give a PEM bundle (before the first request) */
+void arspand_auth_set_verify_tls(ArsPandAuth* auth, int verify);                /* default 1; 0 for tests only */
+
+int arspand_auth_sync(ArsPandAuth* auth);           /* one sync from the calling thread (blocks, up to the timeout); returns the status. Not on the UI thread */
+void arspand_auth_start(ArsPandAuth* auth);         /* the timer: a sync now, then one per refresh interval, with the retry rules of the API */
+void arspand_auth_stop(ArsPandAuth* auth);
+int arspand_auth_request_now(ArsPandAuth* auth);    /* 1 when the timer was asked for a sync, 0 when it is not started */
+
+char* arspand_auth_data_json(ArsPandAuth* auth);                /* account, settings, configs, notices, etag, serverTime as JSON; free it */
+int arspand_auth_restore_data(ArsPandAuth* auth, const char* json);     /* load a saved arspand_auth_data_json(): 1 = ok, 0 = invalid. The next sync sends its etag */
+void arspand_auth_clear_data(ArsPandAuth* auth);
+char* arspand_auth_last_answer(ArsPandAuth* auth);              /* the body of the latest answer exactly as received, "" before the first; free it */
+
+char* arspand_auth_notices_json(ArsPandAuth* auth);             /* JSON array of the notices to show now (not ended, not shown in this run), oldest first; free it */
+void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, int count);   /* call when a notice is on the screen: counted by the server in the background */
+
+/* ------------------------------------------------------------------------------------------------ ArsPandCore */
+
+typedef struct ArsPandCore ArsPandCore;
+
+/* Creates the tunnel to the server |config_id| of |auth| (an "id" of arspand_auth_data_json()). The tunnel does not start yet.
+ * |options_json| may be NULL or a JSON object; every member is optional:
+ *   "listenAddress"  "localhost" (default: both loopbacks) | "127.0.0.1" | "::1" | an address
+ *   "listenPort"     SOCKS5 port, default 1080
+ *   "verbose"        debug log
+ *   "tlsVerify"      verify the server certificate (default false); "tlsCaFile": PEM bundle (iOS, Windows)
+ *   "sniBypass"      record-layer SNI bypass of TLS tunnels (needs the patched BoringSSL, ArsPandServer)
+ *   "keepAliveSeconds", "handshakeTimeoutSeconds", "udpIdleSeconds", "udpIdleScreenOffSeconds"
+ * NULL on error (unknown id, bad header, bad options): arspand_last_error(). */
+ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const char* options_json);
+
+/* Runs the tunnel on the calling thread until arspand_core_stop(). Returns 0 after a clean stop, 1 when the SOCKS5 port
+ * cannot be opened. Give it its own thread. */
+int arspand_core_run(ArsPandCore* core);
+void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
+int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels with a finished handshake right now */
+int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
+void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);
+void arspand_core_destroy(ArsPandCore* core);       /* after arspand_core_run has returned */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ARSPANDCORE_H */

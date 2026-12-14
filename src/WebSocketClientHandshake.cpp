@@ -12,6 +12,12 @@ constexpr std::string_view SwitchingProtocolsStatus = "HTTP/1.1 101";
 
 WebSocketClientHandshake::WebSocketClientHandshake(const ClientConfig& config) : m_expectedAccept(config.expectedWebSocketAccept)
 {
+    if (config.useRawHandshake) {
+        m_request = config.rawHandshake;                // the bytes of the seller's header, untouched
+        m_expectedAccept.clear();
+        m_required = !m_request.empty();
+        return;
+    }
     m_request = "MUX " + config.handshakePath + " HTTP/1.1\r\n"
                 "Host: " + config.handshakeHost + "\r\n"
                 "upgrade: websocket\r\n"

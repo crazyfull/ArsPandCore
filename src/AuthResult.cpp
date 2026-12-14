@@ -2,35 +2,15 @@
 
 #include <chrono>
 
-namespace {
-
-bool readFlag(const JsonValue& value, bool& flag)
-{
-    if (value.isBool()) {
-        flag = value.asBool();
-        return true;
-    }
-    if (value.isString()) {
-        const std::string text = value.asString();
-        if (text == "true") {
-            flag = true;
-            return true;
-        }
-        if (text == "false") {
-            flag = false;
-            return true;
-        }
-    }
-    return false;
+bool AuthResult::ok() const {
+    return status == AuthStatus::Ok;
 }
-
-} // namespace
 
 bool AuthResult::authenticated() const {
-    return status == AuthStatus::Authenticated;
+    return ok();
 }
 
-AuthResult AuthResult::fromHttpAnswer(int httpStatus, const std::string& body, const std::string& transportError, const std::string& authField)
+AuthResult AuthResult::fromHttpAnswer(int httpStatus, const std::string& body, const std::string& transportError)
 {
     AuthResult result;
     result.httpStatus = httpStatus;
@@ -44,29 +24,41 @@ AuthResult AuthResult::fromHttpAnswer(int httpStatus, const std::string& body, c
     }
 
     std::string parseError;
-    if (!JsonValue::parse(body, result.data, parseError)) {
-        result.error = "HTTP " + std::to_string(httpStatus) + ": the answer is not valid JSON (" + parseError + ")";
-        return result;
+    const bool isJson = JsonValue::parse(body, result.data, parseError) && result.data.isObject();
+    if (isJson) {
+        result.code = result.data["code"].asString();
+        result.error = result.data["error"].asString();
     }
-
-    bool flag = false;
-    if (!result.data.isObject() || !readFlag(result.data[authField], flag)) {
-        result.error = httpStatus >= 200 && httpStatus < 300
-            ? "the answer has no boolean member \"" + authField + "\""
-            : "HTTP " + std::to_string(httpStatus);
-        return result;
-    }
-
-    if (!flag) {
-        result.status = AuthStatus::Rejected;
-        return result;
-    }
-
-    if (httpStatus < 200 || httpStatus >= 300) {
+    if (result.error.empty())
         result.error = "HTTP " + std::to_string(httpStatus);
+
+    if (httpStatus >= 500) {
+        result.status = AuthStatus::ServerError;
+        return result;
+    }
+    if (!isJson) {
+        result.error = "HTTP " + std::to_string(httpStatus) + ": the answer is not a JSON object";
+        return result;                                              // NetworkError
+    }
+
+    const JsonValue& flag = result.data["ok"];
+    if (httpStatus >= 200 && httpStatus < 300 && flag.isBool() && flag.asBool()) {
+        result.status = AuthStatus::Ok;
+        result.error.clear();
         return result;
     }
 
-    result.status = AuthStatus::Authenticated;
+    if (httpStatus == 401 && result.code == "invalid_credentials")
+        result.status = AuthStatus::InvalidCredentials;
+    else if (httpStatus == 403 && result.code == "account_disabled")
+        result.status = AuthStatus::AccountDisabled;
+    else if (httpStatus == 409 && result.code == "seller_required")
+        result.status = AuthStatus::SellerRequired;
+    else if (httpStatus == 429)
+        result.status = AuthStatus::TooManyAttempts;
+    else if (httpStatus == 400)
+        result.status = AuthStatus::BadRequest;
+    else
+        result.status = AuthStatus::ServerError;
     return result;
 }

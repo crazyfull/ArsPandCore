@@ -27,6 +27,10 @@ void ClientTunnel::handleOnConnected()
     // middlebox) does not answer the websocket-style handshake request, not that TLS was blocked.
     NR_LOG(LOG_INFO, "[client] connected to %s:%u%s%s, sending the handshake request", m_config.cdnAddress.c_str(), m_config.cdnPort,
            isTLS() ? ", TLS handshake done: " : "", isTLS() ? tlsVersion() : "");
+    if (!m_handshake.required()) {              // an empty header from the VPN API: the mux protocol starts at once
+        completeHandshake(0);
+        return;
+    }
     const std::string& request = m_handshake.request();
     if (!send(request.data(), request.size())) {
         close(true);

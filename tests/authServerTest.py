@@ -15,6 +15,45 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 received = []
 problems = []
+syncs = []          # (username, etag, seller) of every sync
+seen_ids = []       # ids of every notices/seen
+ticks = {}
+seen_calls = {"seenbad": 0}
+lock = threading.Lock()
+
+SYNC = "/api/client/v1/sync"
+SEEN = "/api/client/v1/notices/seen"
+ETAG = "v1-0123456789abcdef"
+
+
+def data_for(user, etag):
+    """The 200 answer for a known user: the etag decides whether settings, configs and notices are present."""
+    now = int(time.time())
+    with lock:
+        ticks[user] = ticks.get(user, 0) + 1
+        count = ticks[user]
+    data = {"etag": ETAG, "serverTime": now, "changed": etag != ETAG,
+            "account": {"username": user, "enable": True, "sharedUsers": 1,
+                        "profiles": [{"id": 1, "profileId": 7, "name": "Plan", "nameForUsers": "Gold", "status": "active",
+                                      "remainingSeconds": 100000 - count, "totalRemaining": 5000000000, "totalLimit": 9000000000}]}}
+    if data["changed"]:
+        data["settings"] = {"dns": "1.1.1.1", "refreshIntervalSeconds": 1800}
+        data["configs"] = [
+            {"id": 3, "name": "Berlin", "host": "de1.example.com", "port": 443, "country": "DE", "protocol": "tls",
+             "sni": "cdn.example.com", "header": "R0VUIC8gSFRUUC8xLjENCg0K", "udpOverTcp": True, "minTunnels": 2, "maxTunnels": 8},
+            {"id": 4, "name": "Plain", "host": "10.0.0.1", "port": 8080, "country": "", "protocol": "tcp", "sni": "",
+             "header": "", "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 1},
+            {"id": 5, "name": "Unusable", "host": "x.example.com", "port": 0, "protocol": "tcp"},      # port 0: skipped by the client
+            {"id": 6, "name": "Unknown transport", "host": "y.example.com", "port": 1, "protocol": "quic"}]
+        data["notices"] = [
+            {"id": 12, "title": "Welcome", "body": "**Hello** see [x](https://t.me/x)", "format": "markdown", "direction": "auto", "maxViews": 3, "endsAt": 0},
+            {"id": 11, "title": "Old", "body": "ended", "format": "markdown", "direction": "rtl", "maxViews": 0, "endsAt": now - 60},
+            {"id": 10, "title": "", "body": "first", "format": "markdown", "direction": "ltr", "maxViews": 0, "endsAt": now + 3600}]
+    return data
+
+
+def error(status, code, text):
+    return status, {"ok": False, "error": text, "code": code}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,31 +68,62 @@ class Handler(BaseHTTPRequestHandler):
         received.append(raw)
         if self.headers.get("Content-Type") != "application/json":
             problems.append("Content-Type: %r" % self.headers.get("Content-Type"))
+        path = self.path
+        prefix = "/account" if path.startswith("/account/") else ""
+        if path[len(prefix):] not in (SYNC, SEEN):
+            problems.append("unexpected path %r" % path)
         try:
             body = json.loads(raw.decode("utf-8"))
             user, password = body["username"], body["password"]
-        except Exception as error:
-            problems.append("bad request body %r: %s" % (raw, error))
+        except Exception as exc:
+            problems.append("bad request body %r: %s" % (raw, exc))
             user = password = None
 
+        text = None
         status, answer = 200, None
-        if user == "slow":
-            time.sleep(5)
-            answer = {"authenticated": True}
-        elif user == "broken":
-            status, answer = 500, "oops"
-        elif user == "alice" and password == "wrong":
-            status, answer = 401, {"authenticated": False, "reason": "bad password"}
-        elif user == "alice":
-            answer = {"authenticated": True, "settings": {"dns": ["1.1.1.1", "8.8.8.8"], "mtu": 1400},
-                      "configs": [{"id": 1, "name": "main"}], "echoPassword": password}
+        if path.endswith(SEEN):
+            ids = body.get("ids", [])
+            with lock:
+                if user == "seenbad":
+                    seen_calls["seenbad"] += 1
+                fail = user == "seenbad" and seen_calls["seenbad"] == 1
+                if not fail:
+                    seen_ids.append(list(ids))
+            status, answer = (500, {"ok": False, "error": "later", "code": "internal"}) if fail else (200, {"ok": True, "data": {"counted": len(ids)}})
         else:
-            status, answer = 401, {"authenticated": False}
+            syncs.append((user, body.get("etag"), body.get("seller")))
+            if user == "slow":
+                time.sleep(5)
+                answer = {"ok": True, "data": data_for("slow", "")}
+            elif user == "broken":
+                status, text = 500, "oops"
+            elif user == "portal":
+                text = "<html>sign in to the wifi</html>"
+            elif user == "nodata":
+                answer = {"ok": True}
+            elif user == "bad":
+                status, answer = error(400, "bad_request", "Missing field")
+            elif user == "disabled":
+                status, answer = error(403, "account_disabled", "Your account is switched off")
+            elif user == "many":
+                status, answer = error(429, "too_many_attempts", "Wait a few minutes")
+            elif user == "dup" and body.get("seller") != "shopa":
+                status, answer = error(409, "seller_required", "Several sellers have this username: enter the name of your seller")
+            elif password == "wrong":
+                status, answer = error(401, "invalid_credentials", "Wrong username or password")
+            elif user == "weird401":
+                status, answer = error(401, "something_else", "Unexpected")
+            elif user in ("alice", "dup", "tick", "seenbad"):
+                answer = {"ok": True, "data": data_for(user, body.get("etag", ""))}
+                if user == "alice":
+                    answer["data"]["echoPassword"] = password
+            else:
+                status, answer = error(401, "invalid_credentials", "Wrong username or password")
 
-        payload = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
+        payload = text.encode() if text is not None else json.dumps(answer).encode()
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "text/plain" if isinstance(answer, str) else "application/json")
+            self.send_header("Content-Type", "text/plain" if text is not None else "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -93,7 +163,14 @@ def main():
         server.shutdown()
         if problems:
             print("server side problems:", *problems, sep="\n  ")
-        print("requests received by the server: %d" % len(received))
+        print("requests received by the server: %d (%d sync, %d seen)" % (len(received), len(syncs), len(seen_ids)))
+        # what only the server can see
+        if ("alice", ETAG, None) not in syncs:
+            problems.append("the client never sent the etag it held")
+        if ("dup", None, "shopa") not in syncs:
+            problems.append("the client never sent the seller")
+        if not any(12 in ids for ids in seen_ids):
+            problems.append("notices/seen never received notice 12")
         return 1 if result.returncode or problems or not received else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -24,6 +24,11 @@ public:
         return m_request;
     }
 
+    // false: nothing is sent and nothing is awaited, the mux frames start at once (an empty raw handshake).
+    bool required() const {
+        return m_required;
+    }
+
     // Inspects the bytes received so far. On Accepted/Rejected `consumed` is the size of the
     // HTTP response (including the blank line); bytes after it already belong to the mux stream.
     HandshakeResult evaluate(std::string_view received, size_t& consumed) const;
@@ -31,6 +36,7 @@ public:
 private:
     std::string m_request;
     std::string m_expectedAccept;
+    bool m_required = true;
 };
 
 #endif // WEBSOCKETCLIENTHANDSHAKE_H
