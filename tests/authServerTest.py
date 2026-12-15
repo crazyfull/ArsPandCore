@@ -2,8 +2,12 @@
 """HTTPS test server for AuthClient: starts it with a self-signed certificate, runs
 `ArsPandCoreTests --https 127.0.0.1:<port> <server.pem>` against it and checks what the server received.
 usage: authServerTest.py <path to ArsPandCoreTests>"""
+import base64
 import json
 import os
+import re
+import socket
+import struct
 import shutil
 import ssl
 import subprocess
@@ -20,6 +24,12 @@ seen_ids = []       # ids of every notices/seen
 ticks = {}
 seen_calls = {"seenbad": 0}
 lock = threading.Lock()
+
+tunnel_requests = []     # first line of the handshake of every tunnel connection
+tunnel_open = [0, 0]     # open now, most open at once
+TUNNEL_PORT = [0]
+DNS_PORT = [0]
+DNS_NAMES = {"vpn.test.invalid": ("127.0.0.1", None), "irc.x81.ir": ("192.0.2.7", "2001:db8::7")}
 
 SYNC = "/api/client/v1/sync"
 SEEN = "/api/client/v1/notices/seen"
@@ -38,6 +48,16 @@ def data_for(user, etag):
                                       "remainingSeconds": 100000 - count, "totalRemaining": 5000000000, "totalLimit": 9000000000}]}}
     if data["changed"]:
         data["settings"] = {"dns": "1.1.1.1", "refreshIntervalSeconds": 1800}
+        if user == "core":          # a server whose name only the DNS server of the settings can resolve
+            header = "SSH /[random=10,160]/ HTTP/1.1\r\nHost: vpn.test.invalid\r\n\r\n"
+            data["settings"] = {"dns": "127.0.0.1", "refreshIntervalSeconds": 1800, "futureSetting": [1, 2]}
+            data["unknownMember"] = {"kept": True}
+            data["account"]["profiles"][0].update({"rateLimit": "5M/5M", "rateUpload": "5M", "rateDownload": "5M"})
+            data["configs"] = [{"id": 7, "name": "Tun", "host": "vpn.test.invalid", "port": TUNNEL_PORT[0], "country": "DE", "protocol": "tcp",
+                                "sni": "", "header": base64.b64encode(header.encode()).decode(), "udpOverTcp": False,
+                                "minTunnels": 1, "maxTunnels": 3, "futureField": "kept"}]
+            data["notices"] = []
+            return data
         data["configs"] = [
             {"id": 3, "name": "Berlin", "host": "de1.example.com", "port": 443, "country": "DE", "protocol": "tls",
              "sni": "cdn.example.com", "header": "R0VUIC8gSFRUUC8xLjENCg0K", "udpOverTcp": True, "minTunnels": 2, "maxTunnels": 8},
@@ -113,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, answer = error(401, "invalid_credentials", "Wrong username or password")
             elif user == "weird401":
                 status, answer = error(401, "something_else", "Unexpected")
-            elif user in ("alice", "dup", "tick", "seenbad"):
+            elif user in ("alice", "dup", "tick", "seenbad", "core"):
                 answer = {"ok": True, "data": data_for(user, body.get("etag", ""))}
                 if user == "alice":
                     answer["data"]["echoPassword"] = password
@@ -129,6 +149,78 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
             pass
+
+
+class Tunnel(threading.Thread):
+    """A fake tunnel server: reads the handshake, answers 101, then keeps the connection open."""
+    def __init__(self, connection):
+        super().__init__(daemon=True)
+        self.connection = connection
+
+    def run(self):
+        with lock:
+            tunnel_open[0] += 1
+            tunnel_open[1] = max(tunnel_open[1], tunnel_open[0])
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = self.connection.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
+            self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n")
+            while self.connection.recv(4096):
+                pass
+        except OSError:
+            pass
+        finally:
+            with lock:
+                tunnel_open[0] -= 1
+            self.connection.close()
+
+
+def serve_tunnels():
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+    TUNNEL_PORT[0] = listener.getsockname()[1]
+
+    def accept_loop():
+        while True:
+            connection, _ = listener.accept()
+            Tunnel(connection).start()
+    threading.Thread(target=accept_loop, daemon=True).start()
+
+
+def serve_dns():
+    """A DNS server on 127.0.0.1 (UDP): the names of DNS_NAMES, NXDOMAIN for the rest."""
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.1", 0))
+    DNS_PORT[0] = udp.getsockname()[1]
+
+    def loop():
+        while True:
+            packet, peer = udp.recvfrom(1500)
+            labels, at = [], 12
+            while packet[at]:
+                labels.append(packet[at + 1:at + 1 + packet[at]].decode())
+                at += 1 + packet[at]
+            question = packet[12:at + 5]
+            qtype = struct.unpack("!H", packet[at + 1:at + 3])[0]
+            name = ".".join(labels)
+            answers, rcode = b"", 0
+            if name not in DNS_NAMES:
+                rcode = 3
+            else:
+                v4, v6 = DNS_NAMES[name]
+                if qtype == 1 and v4:
+                    answers = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + socket.inet_pton(socket.AF_INET, v4)
+                if qtype == 28 and v6:
+                    answers = b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10" + socket.inet_pton(socket.AF_INET6, v6)
+            reply = packet[:2] + struct.pack("!HHHHH", 0x8180 | rcode, 1, 1 if answers else 0, 0, 0) + question + answers
+            udp.sendto(reply, peer)
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def run(command, **kwargs):
@@ -158,8 +250,10 @@ def main():
         server.socket = context.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]
+        serve_tunnels()
+        serve_dns()
 
-        result = subprocess.run([tests, "--https", "127.0.0.1:%d" % port, work + "/server.pem"], timeout=120)
+        result = subprocess.run([tests, "--https", "127.0.0.1:%d" % port, work + "/server.pem", str(DNS_PORT[0])], timeout=180)
         server.shutdown()
         if problems:
             print("server side problems:", *problems, sep="\n  ")
@@ -171,6 +265,15 @@ def main():
             problems.append("the client never sent the seller")
         if not any(12 in ids for ids in seen_ids):
             problems.append("notices/seen never received notice 12")
+        # the tunnels: the handshake bytes of the server entry went out untouched, with a new random part every time
+        paths = [re.fullmatch(r"SSH /([A-Za-z0-9]{10,160})/ HTTP/1\.1", line) for line in tunnel_requests]
+        if len(tunnel_requests) < 3 or not all(paths):
+            problems.append("tunnel handshakes: %r" % tunnel_requests)
+        elif len({m.group(1) for m in paths}) != len(paths):
+            problems.append("the random part of the handshake repeated")
+        if tunnel_open[1] < 3:
+            problems.append("never more than %d tunnels at once (max is 3)" % tunnel_open[1])
+        print("tunnel connections: %d, most open at once: %d" % (len(tunnel_requests), tunnel_open[1]))
         return 1 if result.returncode or problems or not received else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

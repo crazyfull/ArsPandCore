@@ -35,9 +35,9 @@ constexpr const char* TlsServerName = "";
 // CA bundle used when verifying. Empty = system CAs (on iOS and Windows a bundle must be given).
 constexpr const char* TlsCaFile = "";
 
-// Number of mux tunnels (1 - 16). New SOCKS5 connections are spread over them round-robin.
+// Number of mux tunnels (1 - 64). New SOCKS5 connections are spread over them round-robin.
 constexpr int MinTunnelCount = 1;
-constexpr int MaxTunnelCount = 16;
+constexpr int MaxTunnelCount = 64;
 constexpr int TunnelCount = 1;
 
 // Mux ping interval in seconds (0 = off). Also keeps idle CDN connections alive.

@@ -27,6 +27,7 @@ bool isLoopbackAddress(const std::string& address)
 ClientApplication::ClientApplication(const ClientConfig& config)
     : m_config(config)
     , m_handshake(m_config)
+    , m_addresses(m_config.cdnAddress, m_config.dnsServer, m_config.dnsPort)
 {
 }
 
@@ -39,6 +40,7 @@ TCPSocket* ClientApplication::createLocalConnection(void* context)
 void ClientApplication::requestStop()
 {
     m_stopRequested = true;
+    m_addresses.cancel();               // a DNS lookup at start-up must not delay the stop
     std::lock_guard<std::mutex> lock(m_loopMutex);
     if (m_loop)
         m_loop->wake();
@@ -85,7 +87,12 @@ int ClientApplication::run(bool handleSignals)
     }
     loop.setMaxConnections(static_cast<uint32_t>(maxConnections));
 
-    pool = std::make_unique<TunnelPool>(loop, m_config, m_handshake, static_cast<size_t>(m_config.tunnelCount), tlsContext.get());
+    // the tunnels of the screen-on and screen-off states (not set: both are tunnelCount)
+    const int maxTunnels = m_config.maxTunnelCount > 0 ? m_config.maxTunnelCount : m_config.tunnelCount;
+    const int minTunnels = m_config.minTunnelCount > 0 ? std::min(m_config.minTunnelCount, maxTunnels) : maxTunnels;
+    m_addresses.resolveNow();       // with the DNS server of the VPN server, when there is one (blocks a few seconds at worst)
+    pool = std::make_unique<TunnelPool>(loop, m_config, m_handshake, m_addresses, static_cast<size_t>(minTunnels),
+                                        static_cast<size_t>(maxTunnels), tlsContext.get());
     loop.setUserData(pool.get());
 
     // A loopback address means "only this device": listen on IPv4 and IPv6 loopback together, so
@@ -105,6 +112,7 @@ int ClientApplication::run(bool handleSignals)
         return 1;
     }
 
+    pool->setScreenOff(m_screenOff);        // (the screen may be off already)
     pool->start();
     if (m_config.udpEnabled)
         NR_LOG(LOG_INFO, "[client] UDP-over-TCP enabled (separate tunnel, idle close after %us, %us with the screen off)",

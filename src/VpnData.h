@@ -29,6 +29,9 @@ struct VpnProfile
     long long downloadLimit = 0;                // bytes, 0 = unlimited
     long long uploadLimit = 0;
     long long totalLimit = 0;
+    std::string rateLimit;                      // speed limits as the seller wrote them ("" = none)
+    std::string rateUpload;
+    std::string rateDownload;
 
     const std::string& displayName() const;
 };
@@ -87,7 +90,9 @@ struct VpnNotice
     long long endsAt = 0;                       // Unix seconds after which it must not be shown, 0 = no end
 };
 
-// Everything one `sync` leaves in the client. Same shape as the "data" object of the server's answer.
+// Everything one `sync` leaves in the client. The typed members are what the library itself needs; |raw| is the complete
+// "data" object exactly as the server sent it (every member, also the ones this version does not know), which the
+// applications read through toJson(): new server fields reach the apps without a new library.
 struct VpnData
 {
     std::string etag;                           // of settings + configs + notices; "" = nothing received yet
@@ -96,6 +101,7 @@ struct VpnData
     VpnSettings settings;
     std::vector<VpnConfig> configs;
     std::vector<VpnNotice> notices;
+    JsonValue raw;                              // the "data" object as received (replaced as a whole when "changed", the account always)
 
     bool hasContent() const { return !etag.empty(); }
     const VpnConfig* findConfig(long long id) const;        // nullptr when there is none with this id
@@ -106,7 +112,8 @@ struct VpnData
     // protocol other than tcp / tls) are skipped. Returns false with |error| when |data| is not an object.
     bool apply(const JsonValue& data, bool full, bool& changed, std::string& error);
 
-    // The reverse: same member names, so it can be saved and given to apply(..., full = true) later.
+    // |raw|, with "changed": true: the same members as the server's "data" object, complete. It can be saved and given to
+    // apply(..., full = true) later. Nothing is filtered: also servers this library cannot use are in it.
     JsonValue toJson() const;
     void clearContent();                        // settings, configs, notices and etag (account too) are deleted
 };

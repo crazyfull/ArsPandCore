@@ -83,7 +83,10 @@ void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, in
 
 typedef struct ArsPandCore ArsPandCore;
 
-/* Creates the tunnel to the server |config_id| of |auth| (an "id" of arspand_auth_data_json()). The tunnel does not start yet.
+/* Creates the tunnel to the server |config_id| of |auth| (an "id" of arspand_auth_data_json()). Everything the tunnel needs comes from that
+ * server entry and from the settings of the same data: address, TCP or TLS and the TLS name, the handshake header, UDP, the number of
+ * tunnels (max while the screen is on, min while it is off: arspand_core_set_screen_off), and the DNS server that resolves the host of the
+ * server. The app only selects the server. The tunnel does not start yet.
  * |options_json| may be NULL or a JSON object; every member is optional:
  *   "listenAddress"  "localhost" (default: both loopbacks) | "127.0.0.1" | "::1" | an address
  *   "listenPort"     SOCKS5 port, default 1080
@@ -91,8 +94,12 @@ typedef struct ArsPandCore ArsPandCore;
  *   "tlsVerify"      verify the server certificate (default false); "tlsCaFile": PEM bundle (iOS, Windows)
  *   "sniBypass"      record-layer SNI bypass of TLS tunnels (needs the patched BoringSSL, ArsPandServer)
  *   "keepAliveSeconds", "handshakeTimeoutSeconds", "udpIdleSeconds", "udpIdleScreenOffSeconds"
+ *   "dnsPort"        port of the DNS server of the settings (tests only; 53)
  * NULL on error (unknown id, bad header, bad options): arspand_last_error(). */
 ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const char* options_json);
+
+/* The same, the server picked by its name (the first with that name). */
+ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, const char* options_json);
 
 /* Runs the tunnel on the calling thread until arspand_core_stop(). Returns 0 after a clean stop, 1 when the SOCKS5 port
  * cannot be opened. Give it its own thread. */
@@ -100,7 +107,7 @@ int arspand_core_run(ArsPandCore* core);
 void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
 int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels with a finished handshake right now */
 int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
-void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);
+void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);    /* 1: only the server's minTunnels stay (idle extra ones close), shorter UDP idle time; 0: up to maxTunnels */
 void arspand_core_destroy(ArsPandCore* core);       /* after arspand_core_run has returned */
 
 #ifdef __cplusplus
