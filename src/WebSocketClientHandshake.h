@@ -20,9 +20,14 @@ class WebSocketClientHandshake {
 public:
     explicit WebSocketClientHandshake(const ClientConfig& config);
 
+    // The request as configured (with the markers of a raw header still in it).
     const std::string& request() const {
         return m_request;
     }
+
+    // The bytes to send on one new connection. A raw header may contain "[random=10,160]": a random string of 10 to 160
+    // letters and digits, made new for every call (also "[random=N]" for exactly N). Everything else is sent as it is.
+    std::string makeRequest() const;
 
     // false: nothing is sent and nothing is awaited, the mux frames start at once (an empty raw handshake).
     bool required() const {

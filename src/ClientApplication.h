@@ -2,6 +2,7 @@
 #define CLIENTAPPLICATION_H
 
 #include "ClientConfig.h"
+#include "ServerAddressBook.h"
 #include "WebSocketClientHandshake.h"
 
 #include "clsEventLoop.h"
@@ -44,6 +45,7 @@ private:
 
     ClientConfig m_config;
     WebSocketClientHandshake m_handshake;
+    ServerAddressBook m_addresses;
     std::atomic<bool> m_stopRequested { false };
     std::atomic<int> m_connectedTunnels { 0 };
     std::atomic<int> m_udpTunnelUp { 0 };

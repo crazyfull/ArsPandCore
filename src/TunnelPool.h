@@ -2,6 +2,7 @@
 #define TUNNELPOOL_H
 
 #include "ClientConfig.h"
+#include "ServerAddressBook.h"
 #include "TunnelSlot.h"
 #include "WebSocketClientHandshake.h"
 
@@ -27,12 +28,13 @@ public:
 // The mux tunnels of the application (all on one EventLoop thread).
 //
 // The pool keeps each tunnel connected (reconnect with exponential back-off, driven by tick())
-// and hands out streams round-robin.
+// and hands out streams round-robin. The number of tunnels follows the screen: up to |maxTunnels|
+// while it is on, |minTunnels| while it is off (the extra tunnels are closed when they carry no stream).
 class TunnelPool {
 public:
     TunnelPool(netrector::EventLoop& loop, const ClientConfig& config,
-               const WebSocketClientHandshake& handshake, size_t tunnelCount,
-               netrector::TLSContext* tlsContext = nullptr);
+               const WebSocketClientHandshake& handshake, ServerAddressBook& addresses,
+               size_t minTunnels, size_t maxTunnels, netrector::TLSContext* tlsContext = nullptr);
 
     // Reactor thread: starts connecting all tunnels.
     void start();
@@ -73,8 +75,12 @@ public:
     // Reactor thread: a datagram frame moved through a UDP stream (resets the idle timer).
     void noteUdpActivity();
 
-    // Loop thread: the screen is off / on. Off uses the shorter idle time (UdpIdleScreenOffSeconds).
+    // Loop thread: the screen is off / on. Off uses the shorter idle time (UdpIdleScreenOffSeconds) and the
+    // minimum number of tunnels; on, the maximum.
     void setScreenOff(bool screenOff);
+
+    // Loop thread: how many tunnels the pool wants right now (min while the screen is off, else max).
+    size_t targetCount() const { return m_screenOff ? m_minTunnels : m_slots.size(); }
 
     // Loop thread: true while the UDP tunnel is connected (or connecting).
     bool udpTunnelUp() const { return m_udpTunnel != nullptr; }
@@ -90,6 +96,7 @@ private:
     void failUdpWaiters();
     void checkUdpIdle(uint64_t nowMs);
 
+    void applyTarget();
     void connectSlot(size_t index);
     void scheduleReconnect(size_t index);
     TunnelSlot* findSlot(ClientTunnel& tunnel, size_t& index);
@@ -98,8 +105,10 @@ private:
     const ClientConfig& m_config;
     const WebSocketClientHandshake& m_handshake;
     netrector::TLSContext* m_tlsContext;    // nullptr = plain TCP
+    ServerAddressBook& m_addresses;         // what the tunnels connect to
     std::string m_serverName;               // SNI
-    std::vector<TunnelSlot> m_slots;
+    size_t m_minTunnels;                    // while the screen is off
+    std::vector<TunnelSlot> m_slots;        // one per tunnel of the maximum
     size_t m_nextSlot = 0;                  // round-robin cursor
     bool m_stopped = false;
 

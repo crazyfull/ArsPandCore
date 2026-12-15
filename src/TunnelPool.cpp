@@ -9,14 +9,16 @@
 using namespace netrector;
 
 TunnelPool::TunnelPool(EventLoop& loop, const ClientConfig& config,
-                       const WebSocketClientHandshake& handshake, size_t tunnelCount,
-                       TLSContext* tlsContext)
+                       const WebSocketClientHandshake& handshake, ServerAddressBook& addresses,
+                       size_t minTunnels, size_t maxTunnels, TLSContext* tlsContext)
     : m_loop(loop)
     , m_config(config)
     , m_handshake(handshake)
     , m_tlsContext(tlsContext)
+    , m_addresses(addresses)
     , m_serverName(config.tlsServerName.empty() ? config.handshakeHost : config.tlsServerName)
-    , m_slots(tunnelCount)
+    , m_minTunnels(std::min(std::max<size_t>(minTunnels, 1), std::max<size_t>(maxTunnels, 1)))
+    , m_slots(std::max<size_t>(maxTunnels, 1))
 {
     for (TunnelSlot& slot : m_slots)
         slot.reconnectDelayMs = DefaultClientConfig::ReconnectInitialDelayMs;
@@ -24,8 +26,33 @@ TunnelPool::TunnelPool(EventLoop& loop, const ClientConfig& config,
 
 void TunnelPool::start()
 {
-    for (size_t index = 0; index < m_slots.size(); index++)
+    for (size_t index = 0; index < targetCount(); index++)
         connectSlot(index);
+}
+
+// Brings the tunnels in line with the screen: the ones above the target are closed when they have no stream (a busy
+// one is left alone and closed on a later pass), the ones below it are connected again.
+void TunnelPool::applyTarget()
+{
+    if (m_stopped)
+        return;
+    const size_t target = targetCount();
+    for (size_t index = 0; index < m_slots.size(); index++) {
+        TunnelSlot& slot = m_slots[index];
+        if (index >= target) {
+            slot.reconnectScheduled = false;
+            if (slot.tunnel && slot.ready && slot.tunnel->streamCount() == 0) {
+                NR_LOG(LOG_INFO, "[client] tunnel %zu is idle and not needed with the screen off: closing it", index);
+                ClientTunnel* tunnel = slot.tunnel;
+                slot.tunnel = nullptr;
+                slot.ready = false;
+                tunnel->shutdown();
+            }
+        } else if (!slot.tunnel && !slot.reconnectScheduled) {
+            slot.reconnectDelayMs = DefaultClientConfig::ReconnectInitialDelayMs;
+            connectSlot(index);
+        }
+    }
 }
 
 void TunnelPool::stop()
@@ -61,6 +88,7 @@ void TunnelPool::tick(uint64_t nowMs)
         return;
 
     checkUdpIdle(nowMs);
+    applyTarget();
 
     for (size_t index = 0; index < m_slots.size(); index++) {
         TunnelSlot& slot = m_slots[index];
@@ -76,11 +104,13 @@ uint32_t TunnelPool::openStream(MultiplexedTunnel::OnStreamDataFn dataFunction,
                                 void* argument, MultiplexedTunnel*& tunnel)
 {
     const size_t count = m_slots.size();
+    const size_t target = targetCount();
 
-    for (size_t attempt = 0; attempt < count; attempt++) {
+    // the tunnels of the target first; the ones above it only when nothing else is ready (they are on their way out)
+    for (size_t attempt = 0; attempt < count * 2; attempt++) {
         const size_t index = (m_nextSlot + attempt) % count;
         TunnelSlot& slot = m_slots[index];
-        if (!slot.ready)
+        if (!slot.ready || (attempt < count && index >= target))
             continue;
 
         const uint32_t streamId = slot.tunnel->openStream(dataFunction, closeFunction, argument);
@@ -168,7 +198,7 @@ void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
 void TunnelPool::connectSlot(size_t index)
 {
     TunnelSlot& slot = m_slots[index];
-    if (m_stopped || slot.tunnel)
+    if (m_stopped || slot.tunnel || index >= targetCount())
         return;
 
     ClientTunnel* tunnel = new ClientTunnel(*this, m_config, m_handshake);
@@ -185,8 +215,9 @@ void TunnelPool::connectSlot(size_t index)
     slot.tunnel = tunnel;
     slot.ready = false;
 
-    NR_LOG(LOG_DEBUG, "[client] connecting tunnel %zu to %s:%u", index, m_config.cdnAddress.c_str(), m_config.cdnPort);
-    if (!tunnel->connectTo(m_config.cdnAddress.c_str(), m_config.cdnPort)) {
+    const std::string address = m_addresses.next();
+    NR_LOG(LOG_DEBUG, "[client] connecting tunnel %zu to %s:%u", index, address.c_str(), m_config.cdnPort);
+    if (!tunnel->connectTo(address.c_str(), m_config.cdnPort)) {
         // false: no callback was or will be called, the object is still ours
         slot.tunnel = nullptr;
         delete tunnel;
@@ -198,9 +229,10 @@ void TunnelPool::connectSlot(size_t index)
 void TunnelPool::scheduleReconnect(size_t index)
 {
     TunnelSlot& slot = m_slots[index];
-    if (m_stopped || slot.reconnectScheduled || slot.tunnel)
+    if (m_stopped || slot.reconnectScheduled || slot.tunnel || index >= targetCount())
         return;
 
+    m_addresses.noteFailure();      // (the address may have changed: look the name up again)
     slot.reconnectScheduled = true;
     const int delay = slot.reconnectDelayMs;
     NR_LOG(LOG_DEBUG, "[client] reconnecting tunnel %zu in %d ms", index, delay);
@@ -269,8 +301,9 @@ void TunnelPool::connectUdpTunnel()
     m_udpReady = false;
     m_udpLastActivityMs = m_loop.getCachedNowMs();
 
-    NR_LOG(LOG_INFO, "[client] connecting the UDP tunnel to %s:%u", m_config.cdnAddress.c_str(), m_config.cdnPort);
-    if (!tunnel->connectTo(m_config.cdnAddress.c_str(), m_config.cdnPort)) {
+    const std::string address = m_addresses.next();
+    NR_LOG(LOG_INFO, "[client] connecting the UDP tunnel to %s:%u", address.c_str(), m_config.cdnPort);
+    if (!tunnel->connectTo(address.c_str(), m_config.cdnPort)) {
         m_udpTunnel = nullptr;
         delete tunnel;
         m_udpNextAttemptMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(DefaultClientConfig::UdpRetryDelayMs);
@@ -311,8 +344,8 @@ void TunnelPool::setScreenOff(bool screenOff)
     if (m_screenOff == screenOff)
         return;
     m_screenOff = screenOff;
-    NR_LOG(LOG_INFO, "[client] screen %s", screenOff ? "off" : "on");
-    // the idle limit changes: checkUdpIdle() applies it on the next pass
+    NR_LOG(LOG_INFO, "[client] screen %s: %zu tunnel(s) wanted", screenOff ? "off" : "on", targetCount());
+    applyTarget();          // (the UDP idle limit changes too: checkUdpIdle() applies it on the next pass)
 }
 
 void TunnelPool::checkUdpIdle(uint64_t nowMs)

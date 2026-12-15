@@ -56,7 +56,8 @@ The server side of the contract is `docs/VPN_APP_API.md` in the MikroBase reposi
 | C API | `ArsPandCore.h` | the only header an app needs: `arspand_auth_*`, `arspand_core_*` |
 | `AuthClient` | `AuthClient.h` | the sync client (C++; the C API wraps it). Timer, etag, retry rules, notices |
 | `VpnData` | `VpnData.h` | account, settings, servers, notices as C++ structures; Base64 header, flag emoji |
-| `makeClientConfig` | `VpnConfigAdapter.h` | server of the API -> tunnel configuration |
+| `makeClientConfig` | `VpnConfigAdapter.h` | server of the API (+ settings) -> tunnel configuration |
+| `DnsClient`, `ServerAddressBook` | `DnsClient.h` | resolves the server host with the DNS server of the settings |
 | `ClientApplication` | `ClientApplication.h` | the tunnel engine (C++; the C API wraps it) |
 | `JsonValue` | `JsonValue.h` | small JSON parser / builder, no dependencies |
 
@@ -145,9 +146,9 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_restore_data(json) / clear_data()` | load a saved copy / forget everything |
 | `arspand_auth_last_answer()` | the raw body of the last answer |
 | `arspand_auth_notices_json()`, `_mark_notices_shown(ids, n)` | notices to show / report |
-| `arspand_core_create(auth, id, options_json)` | tunnel to the server `id`; options below |
+| `arspand_core_create(auth, id, options_json)`, `arspand_core_create_named(auth, name, options_json)` | tunnel to the server with this id / name (the first with that name); options below |
 | `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened |
-| `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; screen-off shortens the UDP idle time |
+| `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; **screen off: only `minTunnels` stay and the UDP idle time is shorter; on: up to `maxTunnels`**. Call it from the screen on/off events, also before `arspand_core_run` |
 
 Status values: `ARSPAND_OK 0`, `INVALID_CREDENTIALS 1`, `ACCOUNT_DISABLED 2`, `SELLER_REQUIRED 3`, `TOO_MANY_ATTEMPTS 4`,
 `BAD_REQUEST 5`, `SERVER_ERROR 6`, `NETWORK_ERROR 7`.
@@ -156,13 +157,22 @@ Status values: `ARSPAND_OK 0`, `INVALID_CREDENTIALS 1`, `ACCOUNT_DISABLED 2`, `S
 
 ```json
 {"listenAddress":"localhost","listenPort":1080,"verbose":false,"tlsVerify":false,"tlsCaFile":"",
- "sniBypass":false,"keepAliveSeconds":30,"handshakeTimeoutSeconds":10,"udpIdleSeconds":60,"udpIdleScreenOffSeconds":15}
+ "sniBypass":false,"keepAliveSeconds":30,"handshakeTimeoutSeconds":10,"udpIdleSeconds":60,"udpIdleScreenOffSeconds":15,"dnsPort":53}
 ```
 
-What `arspand_core_create` takes from the server entry: `host`/`port` = where to connect; `protocol` `tls` = TLS with the
-server name `sni` (or `host`), `tcp` = plain; `header` = the handshake bytes, **decoded from Base64 and sent as they are**
-as the first thing on every connection (an empty header: no handshake, the mux protocol starts at once); `udpOverTcp`;
-`minTunnels` = number of tunnels. The host name is never resolved by the app and never replaced by an IP.
+**The app only selects a server** (`arspand_core_create(auth, id, ...)` or `arspand_core_create_named(auth, "SV1", ...)`); everything the
+tunnel needs is taken from that entry and from the settings of the same data:
+
+| from the server entry | used for |
+|---|---|
+| `host`, `port` | where the tunnels connect |
+| `protocol` | `tls`: TLS with the server name `sni` (or `host` when `sni` is empty); `tcp`: plain |
+| `header` | the handshake: Base64 decoded and sent **as it is** as the first bytes of every connection; `[random=10,160]` in it becomes a new random string (10..160 letters and digits) for every connection; an empty header = no handshake, the mux protocol starts at once |
+| `udpOverTcp` | UDP over the tunnel |
+| `minTunnels`, `maxTunnels` | the screen-aware number of tunnels: **up to `maxTunnels` while the screen is on, `minTunnels` while it is off** (`arspand_core_set_screen_off`); the extra tunnels are closed when they carry no stream, and open again when the screen turns on |
+| `settings.dns` | the DNS server that resolves `host` (UDP, with the system resolver as the fallback); empty = the system resolver |
+
+The app never resolves the host name itself and never replaces it by an IP. `country`, `name` and the rest are for the UI.
 
 ## 6. The data (JSON)
 
@@ -179,8 +189,11 @@ as the first thing on every connection (an empty header: no handshake, the mux p
 ```
 
 Differences from the raw answer: it is always the **complete** current state (the library applies `changed: false` answers
-itself: only `account` and `serverTime` move), `changed` is always `true`, servers that cannot be used (no host, bad port, protocol
-other than tcp / tls) are already removed. Everything in the app's UI comes from this one JSON.
+itself: only `account` and `serverTime` move) and `changed` is always `true`. **Nothing else is filtered or renamed**: every member the
+server sent is in it, also the ones this version of the library does not know (a new profile field, a new setting, a new top-level
+object) and also server entries the library cannot use (no host, bad port, protocol other than tcp / tls: `arspand_core_create` refuses
+those). So the app can read, show and store any new field of the server without a new library; save the text as it is. Everything in the
+app's UI comes from this one JSON.
 
 What the **app** still does with it:
 
@@ -191,7 +204,8 @@ What the **app** still does with it:
   never interpret HTML. `direction` `rtl`/`ltr`/`auto` is the direction of the whole message (Persian text needs it).
 * **Profiles** (`account.profiles`): show the first `active` one: used = limit - remaining; `remainingSeconds == -1` = not limited;
   prefer `nameForUsers`. Compare `endsAt`/`expiresAt` with `serverTime`, not with the phone's clock.
-* **DNS**: `settings.dns` into the VPN layer; "" = the phone's own.
+* **DNS**: `settings.dns` is used by the core to resolve the server host. Give the same address to the VPN layer (the DNS of the
+  traffic that goes through the tunnel); "" = the phone's own.
 
 ## 7. Android
 
@@ -350,9 +364,13 @@ inside its own callback; call `arspand_core_destroy` only after `arspand_core_ru
 ## 10. Limits and open points
 
 * **iOS is not built or tested yet** (section 8.1). Android is built for the four ABIs and compiled, but not run, in CI. The Linux build runs the tests.
-* `maxTunnels` of a server is not used: the pool has a fixed size, `minTunnels` (1..16). Growing to `maxTunnels` under load is not implemented.
+* The number of tunnels follows only the **screen** (max on, min off). It does not grow or shrink with the load.
 * An empty `header` means "no handshake" and a non-empty one is sent as it is and must be answered with an `HTTP/1.1 101` response (the
   `Sec-WebSocket-Accept` value is not checked). This is how the existing ArsPandServer protocol was read: confirm it with the server side.
+* `[random=a,b]` in a header (random letters and digits, a..b of them, new for every connection) is not in the API document; it is in the data of
+  the real server, and only the client can make it per connection. Confirm with the server side that letters and digits are what it expects.
+* The DNS server is asked directly over UDP (port 53), outside the tunnel, before the tunnel exists. On Android the app must be excluded from its own VPN
+  (`addDisallowedApplication`) so that this and the sync request do not loop into the tunnel.
 * `listenAddress` defaults to `localhost` (both loopbacks) in the C API; the command line tool still defaults to `0.0.0.0`.
 * Windows: flags need bundled SVGs; the Windows build only links the library and needs a TUN layer (e.g. wintun + hev) of its own.
 * There is no C API for the CLI-only options (`--header`, `--ws-key`, ...): they belong to the old fixed handshake, which the server header replaces.

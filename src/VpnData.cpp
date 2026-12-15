@@ -36,19 +36,10 @@ VpnProfile readProfile(const JsonValue& json)
     profile.downloadLimit = number(json, "downloadLimit");
     profile.uploadLimit = number(json, "uploadLimit");
     profile.totalLimit = number(json, "totalLimit");
+    profile.rateLimit = text(json, "rateLimit");
+    profile.rateUpload = text(json, "rateUpload");
+    profile.rateDownload = text(json, "rateDownload");
     return profile;
-}
-
-JsonValue writeProfile(const VpnProfile& p)
-{
-    JsonValue json = JsonValue::object();
-    json.set("id", p.id).set("profileId", p.profileId).set("name", p.name).set("nameForUsers", p.nameForUsers);
-    json.set("status", p.status).set("assignedAt", p.assignedAt).set("startedAt", p.startedAt);
-    json.set("expiresAt", p.expiresAt).set("endedAt", p.endedAt).set("remainingSeconds", p.remainingSeconds);
-    json.set("downloadRemaining", p.downloadRemaining).set("uploadRemaining", p.uploadRemaining);
-    json.set("totalRemaining", p.totalRemaining).set("validitySeconds", p.validitySeconds);
-    json.set("downloadLimit", p.downloadLimit).set("uploadLimit", p.uploadLimit).set("totalLimit", p.totalLimit);
-    return json;
 }
 
 VpnAccount readAccount(const JsonValue& json)
@@ -61,17 +52,6 @@ VpnAccount readAccount(const JsonValue& json)
     for (size_t i = 0; i < profiles.size(); i++)
         account.profiles.push_back(readProfile(profiles[i]));
     return account;
-}
-
-JsonValue writeAccount(const VpnAccount& account)
-{
-    JsonValue profiles = JsonValue::array();
-    for (const VpnProfile& profile : account.profiles)
-        profiles.push(writeProfile(profile));
-    JsonValue json = JsonValue::object();
-    json.set("username", account.username).set("enable", account.enable).set("sharedUsers", account.sharedUsers);
-    json.set("profiles", profiles);
-    return json;
 }
 
 VpnSettings readSettings(const JsonValue& json)
@@ -110,15 +90,6 @@ bool readConfig(const JsonValue& json, VpnConfig& config)
     return true;
 }
 
-JsonValue writeConfig(const VpnConfig& c)
-{
-    JsonValue json = JsonValue::object();
-    json.set("id", c.id).set("name", c.name).set("host", c.host).set("port", c.port).set("country", c.country);
-    json.set("protocol", c.protocol).set("sni", c.sni).set("header", c.header).set("udpOverTcp", c.udpOverTcp);
-    json.set("minTunnels", c.minTunnels).set("maxTunnels", c.maxTunnels);
-    return json;
-}
-
 VpnNotice readNotice(const JsonValue& json)
 {
     VpnNotice notice;
@@ -130,14 +101,6 @@ VpnNotice readNotice(const JsonValue& json)
     notice.maxViews = number(json, "maxViews");
     notice.endsAt = number(json, "endsAt");
     return notice;
-}
-
-JsonValue writeNotice(const VpnNotice& n)
-{
-    JsonValue json = JsonValue::object();
-    json.set("id", n.id).set("title", n.title).set("body", n.body).set("format", n.format);
-    json.set("direction", n.direction).set("maxViews", n.maxViews).set("endsAt", n.endsAt);
-    return json;
 }
 
 } // namespace
@@ -248,9 +211,16 @@ bool VpnData::apply(const JsonValue& data, bool full, bool& changed, std::string
     account = readAccount(data["account"]);
     serverTime = number(data, "serverTime");
     changed = full || data["changed"].asBool();
-    if (!changed)
+    if (!changed) {
+        if (!raw.isObject())
+            raw = JsonValue::object();
+        raw.set("account", data["account"]).set("serverTime", data["serverTime"]);
+        if (data.has("etag"))
+            raw.set("etag", data["etag"]);
         return true;
+    }
 
+    raw = data;
     etag = text(data, "etag");
     settings = readSettings(data["settings"]);
     configs.clear();
@@ -270,19 +240,12 @@ bool VpnData::apply(const JsonValue& data, bool full, bool& changed, std::string
 
 JsonValue VpnData::toJson() const
 {
-    JsonValue configList = JsonValue::array();
-    for (const VpnConfig& config : configs)
-        configList.push(writeConfig(config));
-    JsonValue noticeList = JsonValue::array();
-    for (const VpnNotice& notice : notices)
-        noticeList.push(writeNotice(notice));
-
-    JsonValue settingsJson = JsonValue::object();
-    settingsJson.set("dns", settings.dns).set("refreshIntervalSeconds", static_cast<long long>(settings.refreshIntervalSeconds));
-
-    JsonValue json = JsonValue::object();
-    json.set("etag", etag).set("serverTime", serverTime).set("changed", true).set("account", writeAccount(account));
-    json.set("settings", settingsJson).set("configs", configList).set("notices", noticeList);
+    JsonValue json = raw.isObject() ? raw : JsonValue::object();
+    if (!raw.isObject()) {                      // nothing received yet: the empty state, with the same member names
+        json.set("etag", "").set("serverTime", 0).set("account", JsonValue::object()).set("settings", JsonValue::object());
+        json.set("configs", JsonValue::array()).set("notices", JsonValue::array());
+    }
+    json.set("changed", true);
     return json;
 }
 

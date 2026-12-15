@@ -31,7 +31,7 @@ void ClientTunnel::handleOnConnected()
         completeHandshake(0);
         return;
     }
-    const std::string& request = m_handshake.request();
+    const std::string request = m_handshake.makeRequest();       // (a raw header may ask for random parts: new for every connection)
     if (!send(request.data(), request.size())) {
         close(true);
         return;

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-bool makeClientConfig(const VpnConfig& server, const ClientConfig& base, ClientConfig& result, std::string& error)
+bool makeClientConfig(const VpnConfig& server, const VpnSettings& settings, const ClientConfig& base, ClientConfig& result, std::string& error)
 {
     std::string header;
     if (!server.headerBytes(header)) {
@@ -18,6 +18,10 @@ bool makeClientConfig(const VpnConfig& server, const ClientConfig& base, ClientC
     result.useRawHandshake = true;
     result.rawHandshake = header;
     result.udpEnabled = server.udpOverTcp;
-    result.tunnelCount = std::min(std::max(server.minTunnels, DefaultClientConfig::MinTunnelCount), DefaultClientConfig::MaxTunnelCount);
+    const int maxTunnels = std::min(std::max(server.maxTunnels, DefaultClientConfig::MinTunnelCount), DefaultClientConfig::MaxTunnelCount);
+    result.maxTunnelCount = maxTunnels;
+    result.minTunnelCount = std::min(std::max(server.minTunnels, DefaultClientConfig::MinTunnelCount), maxTunnels);
+    result.tunnelCount = maxTunnels;
+    result.dnsServer = settings.dns;
     return true;
 }

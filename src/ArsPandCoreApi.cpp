@@ -80,7 +80,8 @@ bool readOptions(const char* json, ClientConfig& config, std::string& error)
         { "listenAddress", JsonValue::Type::String }, { "listenPort", JsonValue::Type::Number }, { "verbose", JsonValue::Type::Bool },
         { "tlsVerify", JsonValue::Type::Bool }, { "tlsCaFile", JsonValue::Type::String }, { "sniBypass", JsonValue::Type::Bool },
         { "keepAliveSeconds", JsonValue::Type::Number }, { "handshakeTimeoutSeconds", JsonValue::Type::Number },
-        { "udpIdleSeconds", JsonValue::Type::Number }, { "udpIdleScreenOffSeconds", JsonValue::Type::Number } };
+        { "udpIdleSeconds", JsonValue::Type::Number }, { "udpIdleScreenOffSeconds", JsonValue::Type::Number },
+        { "dnsPort", JsonValue::Type::Number } };
     for (const Member& member : members) {
         const JsonValue* value = options.find(member.name);
         if (value && value->type() != member.type) {
@@ -107,6 +108,14 @@ bool readOptions(const char* json, ClientConfig& config, std::string& error)
     config.handshakeTimeoutSeconds = seconds(options["handshakeTimeoutSeconds"], config.handshakeTimeoutSeconds);
     config.udpIdleSeconds = seconds(options["udpIdleSeconds"], config.udpIdleSeconds);
     config.udpIdleScreenOffSeconds = seconds(options["udpIdleScreenOffSeconds"], config.udpIdleScreenOffSeconds);
+    if (options.has("dnsPort")) {                               // (for tests: real DNS servers listen on 53)
+        const long long port = options["dnsPort"].asInt();
+        if (port < 1 || port > 65535) {
+            error = "dnsPort must be 1..65535";
+            return false;
+        }
+        config.dnsPort = static_cast<uint16_t>(port);
+    }
     return true;
 }
 
@@ -291,16 +300,11 @@ void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, in
 
 // ---- ArsPandCore
 
-ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const char* options_json)
+// The tunnel to |server| of |data| (the options, the DNS server of the settings, the screen-aware tunnel count ...).
+static ArsPandCore* createCore(const VpnData& data, const VpnConfig* server, const std::string& missing, const char* options_json)
 {
-    if (!auth) {
-        t_lastError = "no handle";
-        return nullptr;
-    }
-    const VpnData data = auth->client.data();
-    const VpnConfig* server = data.findConfig(config_id);
     if (!server) {
-        t_lastError = "there is no server with id " + std::to_string(config_id);
+        t_lastError = missing;
         return nullptr;
     }
 
@@ -311,7 +315,7 @@ ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const c
         return nullptr;
     }
     ClientConfig config;
-    if (!makeClientConfig(*server, base, config, error)) {
+    if (!makeClientConfig(*server, data.settings, base, config, error)) {
         t_lastError = error;
         return nullptr;
     }
@@ -321,6 +325,33 @@ ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const c
         t_lastError = "out of memory";
         return nullptr;
     }
+}
+
+ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const char* options_json)
+{
+    if (!auth) {
+        t_lastError = "no handle";
+        return nullptr;
+    }
+    const VpnData data = auth->client.data();
+    return createCore(data, data.findConfig(config_id), "there is no server with id " + std::to_string(config_id), options_json);
+}
+
+ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, const char* options_json)
+{
+    if (!auth) {
+        t_lastError = "no handle";
+        return nullptr;
+    }
+    const VpnData data = auth->client.data();
+    const VpnConfig* server = nullptr;
+    for (const VpnConfig& config : data.configs) {
+        if (config.name == text(name)) {
+            server = &config;
+            break;
+        }
+    }
+    return createCore(data, server, "there is no server named \"" + text(name) + "\"", options_json);
 }
 
 int arspand_core_run(ArsPandCore* core)

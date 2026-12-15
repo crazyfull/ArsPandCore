@@ -10,8 +10,9 @@ application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServ
 
 * The SOCKS5 greeting is answered locally; the `CONNECT` request and the reply travel through the
   tunnel, so no extra round trip is added.
-* 1 - 16 tunnels (`--tunnels`, default 1). New connections are spread over the ready tunnels
-  round-robin. A lost tunnel is reconnected automatically (0.5 s, doubling up to 10 s); while no
+* 1 - 64 tunnels (`--tunnels`, default 1). New connections are spread over the ready tunnels
+  round-robin. A server of the VPN API has a minimum and a maximum: up to the maximum while the screen is on, only the
+  minimum while it is off (the extra tunnels are closed when they carry no stream; `ClientApplication::setScreenOff`). A lost tunnel is reconnected automatically (0.5 s, doubling up to 10 s); while no
   tunnel is ready, new SOCKS5 requests are answered with "general failure".
 * Single event-loop thread. netRectorClient has no timers, so the main loop runs in short slices
   (`runOnce(100 ms)`) and `TunnelPool::tick()` starts the reconnects that are due. (The netRector
@@ -19,20 +20,41 @@ application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServ
 
 ## Handshake
 
-Right after the TCP connection to the CDN (ip:port) is established, and before anything else, the
-client sends the websocket-style upgrade request and waits for the 101 response. Only then are
-Yamux frames exchanged.
+Right after the TCP connection (and TLS, if used) is established, and before anything else, the client sends the
+handshake and waits for the `HTTP/1.1 101` response. Only then are Yamux frames exchanged.
+
+**Servers of the VPN API (the apps).** The handshake is the **`header` of the server entry**: Base64 of the bytes, decoded and
+sent exactly as they are. Nothing is built by the client, so the seller decides method, path, `Host`, line endings and
+extra lines. Two details:
+
+* `[random=10,160]` in the header is replaced by a random string of 10 to 160 letters and digits, **new for every
+  connection** (`[random=N]`: exactly N; the order of the two numbers does not matter, up to 2048). The server cannot
+  do this for the client, because every tunnel needs its own. Text that only looks like a marker is sent as it is.
+* An empty `header` means **no handshake**: the mux protocol starts right after TCP / TLS.
+* The `101` answer is only checked for its status line (`Sec-WebSocket-Accept` is not compared: the header is the
+  seller's).
+
+**The command line tool** keeps its fixed, built-in handshake (it is for tests):
 
 ```
-GET / HTTP/1.1                                 HTTP/1.1 101 Switching Protocols
+MUX / HTTP/1.1                                 HTTP/1.1 101 Switching Protocols
 Host: sv1.server.ir                              upgrade: websocket
-Upgrade: websocket                  <--->      Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jzQ=
+upgrade: websocket                  <--->      Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jzQ=
 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jzQ==
 Sec-WebSocket-Version: 13
 ```
 
-The request is built from `--host`, `--path`, `--ws-key` and any number of `--header` lines; the
-response must be `101` with the expected `Sec-WebSocket-Accept` (`--ws-accept ""` skips that check).
+built from `--host`, `--path`, `--ws-key` and any number of `--header` lines; the response must be `101` with the
+expected `Sec-WebSocket-Accept` (`--ws-accept ""` skips that check). These options do not exist in the apps.
+
+## DNS of the server host
+
+With a DNS server (`ClientConfig::dnsServer`, filled from `settings.dns` of the VPN API; the C API does it by itself) the host of the
+server entry is resolved by `DnsClient` (UDP, A and AAAA, IPv4 first) with **that** server instead of the system resolver, because the
+phone's own DNS may answer wrongly for it. It is done once before the tunnels start and again in the background (at most every 30 s)
+after connect failures. TLS name and handshake keep the names of the entry; only the address that is connected to is the resolved one.
+If the DNS server gives no address the name goes to the system resolver, so the VPN still connects. An empty `settings.dns` changes nothing.
+The same DNS server belongs in the VPN layer of the app (it is the DNS of the traffic that goes through the tunnel).
 
 ## TLS (HTTPS)
 
@@ -140,7 +162,7 @@ client.start();                                          // first sync now, then
 ```
 
 Then `makeClientConfig(config, base, tunnelConfig, error)` (`VpnConfigAdapter.h`) turns a server of the list into the
-configuration of `ClientApplication`: host, port, TCP or TLS with the right SNI, the Base64 handshake header sent as it is, UDP over TCP, tunnels.
+configuration of `ClientApplication`: host, port, TCP or TLS with the right SNI, the Base64 handshake header sent as it is, UDP over TCP, the minimum / maximum number of tunnels, and the DNS server of the settings. The app only selects a server: everything the tunnel needs is taken from its entry.
 
 **The apps use the C API** (`ArsPandCore.h`, plain C, JSON for the data): `arspand_auth_*` for the account and
 `arspand_core_*` for the tunnel. **Full guide for the Android and iOS apps (architecture, life cycle, JNI and Swift sketches, rules, repositories):
@@ -177,7 +199,7 @@ overridden at run time:
 | `--tls` | off | wrap the tunnels in TLS (no cert needed, no verification) |
 | `--tls-verify` / `--tls-ca FILE` | off | verify the server certificate (system CAs / given CA) |
 | `--sni NAME` | `--host` | TLS server name |
-| `--tunnels N` | 1 | number of mux tunnels, 1-16 |
+| `--tunnels N` | 1 | number of mux tunnels, 1-64 |
 | `--keepalive SEC` | 30 | mux ping interval, 0 = off |
 | `--handshake-timeout SEC` | 10 | time allowed for connect + handshake |
 | `--max-streams N` | 32768 | concurrent streams per tunnel (keep <= the server's) |
@@ -208,5 +230,6 @@ One class or function per file. Classes and enums are `PascalCase`, functions an
 | `TerminationSignal` | portable Ctrl+C / SIGTERM flag |
 | `ClientConfig`, `DefaultClientConfig.h`, `ClientCommandLine` | configuration |
 | `ArsPandCore.h`, `ArsPandCoreApi.cpp` | the C API of the apps |
+| `DnsClient`, `ServerAddressBook` | resolves the server host with the DNS server of the settings |
 | `AuthClient`, `AuthResult`, `AuthSettings`, `buildAuthRequest`, `buildEndpointUrl` | the sync client |
 | `VpnData`, `VpnConfigAdapter` | account / servers / notices model; server -> tunnel configuration |

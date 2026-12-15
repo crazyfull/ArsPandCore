@@ -74,6 +74,8 @@ set(ARSPAND_LIBRARY_SOURCES
     src/buildEndpointUrl.cpp
     src/VpnData.cpp
     src/VpnConfigAdapter.cpp
+    src/DnsClient.cpp
+    src/ServerAddressBook.cpp
 )
 if(ARSPAND_USE_RIZWEB)
     list(APPEND ARSPAND_LIBRARY_SOURCES src/AuthClient.cpp src/buildAuthRequest.cpp src/ArsPandCoreApi.cpp)     # the HTTP client is RizWEB's

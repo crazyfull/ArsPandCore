@@ -34,6 +34,15 @@ struct ClientConfig {
     std::string tlsCaFile = DefaultClientConfig::TlsCaFile;             // empty = system CAs
 
     int tunnelCount = DefaultClientConfig::TunnelCount;
+    // Screen-aware tunnel count (a server of the VPN API has a minimum and a maximum): up to |maxTunnelCount| tunnels while the
+    // screen is on, and only |minTunnelCount| while it is off (the extra ones are closed when they have no stream, and come back when
+    // the screen turns on). 0 = not set: both are |tunnelCount|, the count never changes.
+    int minTunnelCount = 0;
+    int maxTunnelCount = 0;
+    // DNS server (an IP address) used to resolve the host of the server, instead of the system resolver: the phone's own DNS may
+    // lie about it. Empty = the system resolver. |dnsPort| is for tests; real DNS servers listen on 53.
+    std::string dnsServer;
+    uint16_t dnsPort = 53;
     uint32_t keepAliveSeconds = DefaultClientConfig::KeepAliveSeconds;
     uint32_t handshakeTimeoutSeconds = DefaultClientConfig::HandshakeTimeoutSeconds;
     uint32_t localGreetingTimeoutSeconds = DefaultClientConfig::LocalGreetingTimeoutSeconds;

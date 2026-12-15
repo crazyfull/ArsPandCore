@@ -5,6 +5,8 @@
 #include "AuthClient.h"
 #include "AuthResult.h"
 #include "JsonValue.h"
+#include "DnsClient.h"
+#include "ServerAddressBook.h"
 #include "VpnConfigAdapter.h"
 #include "VpnData.h"
 #include "WebSocketClientHandshake.h"
@@ -13,7 +15,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -160,27 +164,34 @@ static void adapterTests()
     server.minTunnels = 4;
     server.maxTunnels = 8;
 
+    VpnSettings settings;
+    settings.dns = "9.9.9.9";
     ClientConfig base;
     base.listenPort = 1081;
     base.tlsVerifyPeer = true;
     ClientConfig config;
     std::string error;
-    CHECK(makeClientConfig(server, base, config, error));
+    CHECK(makeClientConfig(server, settings, base, config, error));
     CHECK(config.cdnAddress == "de1.example.com" && config.cdnPort == 8443 && config.useTls && config.tlsServerName == "cdn.example.com");
-    CHECK(config.useRawHandshake && config.rawHandshake == "GET / HTTP/1.1\r\n\r\n" && config.udpEnabled && config.tunnelCount == 4);
+    CHECK(config.useRawHandshake && config.rawHandshake == "GET / HTTP/1.1\r\n\r\n" && config.udpEnabled);
+    CHECK(config.minTunnelCount == 4 && config.maxTunnelCount == 8 && config.tunnelCount == 8 && config.dnsServer == "9.9.9.9");
     CHECK(config.listenPort == 1081 && config.tlsVerifyPeer);        // the rest comes from the base
 
     server.sni.clear();                                           // empty sni: the TLS server name is the host
-    CHECK(makeClientConfig(server, base, config, error) && config.tlsServerName == "de1.example.com");
+    CHECK(makeClientConfig(server, settings, base, config, error) && config.tlsServerName == "de1.example.com");
     server.protocol = "tcp";
-    server.minTunnels = 40;                                       // the pool has 1..16 tunnels
-    CHECK(makeClientConfig(server, base, config, error) && !config.useTls && config.tunnelCount == 16);
+    server.minTunnels = 40;                                       // never above the maximum, which is at most 64
+    CHECK(makeClientConfig(server, settings, base, config, error) && !config.useTls && config.minTunnelCount == 8 && config.maxTunnelCount == 8);
+    server.maxTunnels = 100;
+    CHECK(makeClientConfig(server, settings, base, config, error) && config.maxTunnelCount == 64 && config.minTunnelCount == 40);
+    settings.dns.clear();
+    CHECK(makeClientConfig(server, settings, base, config, error) && config.dnsServer.empty());
     server.header = "not base64!";
-    CHECK(!makeClientConfig(server, base, config, error) && !error.empty());
+    CHECK(!makeClientConfig(server, settings, base, config, error) && !error.empty());
 
     // the handshake: the bytes of the header go out untouched; the 101 answer needs no Sec-WebSocket-Accept
     server.header = "R0VUIC8gSFRUUC8xLjENCg0K";
-    CHECK(makeClientConfig(server, base, config, error));
+    CHECK(makeClientConfig(server, settings, base, config, error));
     const WebSocketClientHandshake raw(config);
     size_t consumed = 0;
     CHECK(raw.required() && raw.request() == "GET / HTTP/1.1\r\n\r\n");
@@ -189,10 +200,129 @@ static void adapterTests()
     CHECK(raw.evaluate("HTTP/1.1 101 Sw", consumed) == HandshakeResult::Incomplete);
     // an empty header: no handshake at all
     server.header.clear();
-    CHECK(makeClientConfig(server, base, config, error));
+    CHECK(makeClientConfig(server, settings, base, config, error));
     CHECK(config.useRawHandshake && config.rawHandshake.empty() && !WebSocketClientHandshake(config).required());
     // the built-in handshake is unchanged when no raw handshake is configured
     CHECK(WebSocketClientHandshake(base).required() && WebSocketClientHandshake(base).request().compare(0, 6, "MUX / ") == 0);
+}
+
+static void handshakeMarkerTests()
+{
+    // the header of a real server entry: "SSH /[random=10,160]/ HTTP/1.1" with a Base64 header of LF-only lines too
+    const char* realHeader = "U1NIIC9bcmFuZG9tPTEwLDE2MF0vIEhUVFAvMS4xDQpIb3N0OiBtb2p6LmlyDQpVcGdyYWRlOiB3ZWJzb2NrZXQNClNlYy1XZWJTb2NrZXQtS2V5OiBkR2hsSUhOaGJYQnNaU0J1YjI1anpRPT0NCg0K";
+    std::string bytes;
+    const std::string firstLine = "SSH /[random=10,160]/ HTTP/1.1\r\n";
+    CHECK(decodeBase64(realHeader, bytes) && bytes.compare(0, firstLine.size(), firstLine) == 0);
+    CHECK(bytes.find("Host: mojz.ir\r\n") != std::string::npos && bytes.find("\r\n\r\n") == bytes.size() - 4);
+
+    ClientConfig config;
+    config.useRawHandshake = true;
+    config.rawHandshake = bytes;
+    const WebSocketClientHandshake handshake(config);
+    CHECK(handshake.request() == bytes);                                    // the template keeps the marker
+    std::set<std::string> seen;
+    for (int i = 0; i < 40; i++) {
+        const std::string request = handshake.makeRequest();
+        const size_t slash2 = request.find('/', 5);                         // "SSH /" + random + "/ HTTP/1.1"
+        CHECK(request.compare(0, 5, "SSH /") == 0 && slash2 != std::string::npos);
+        const std::string random = request.substr(5, slash2 - 5);
+        CHECK(random.size() >= 10 && random.size() <= 160);
+        CHECK(random.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == std::string::npos);
+        CHECK(request.compare(slash2, std::string::npos, "/ HTTP/1.1\r\nHost: mojz.ir\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jzQ==\r\n\r\n") == 0);
+        seen.insert(random);
+    }
+    CHECK(seen.size() > 30);                                                // a new one every time
+
+    // single length, case, several markers, text that only looks like a marker, the limit
+    config.rawHandshake = "A[random=5]B[RANDOM=2,2]C[random=7,3]D[random=x]E[random=9999]F[crlf][";
+    const std::string text = WebSocketClientHandshake(config).makeRequest();
+    CHECK(text.size() >= 1 + 5 + 1 + 2 + 1 + 3 + std::string("D[random=x]E[random=9999]F[crlf][").size());
+    CHECK(text.compare(0, 1, "A") == 0 && text[6] == 'B' && text[9] == 'C');
+    CHECK(text.find("D[random=x]E[random=9999]F[crlf][") != std::string::npos);
+    const size_t sevenToThree = text.find("D[random=x]") - 10;                       // between "C" and "D": 3..7 characters
+    CHECK(sevenToThree >= 3 && sevenToThree <= 7);
+    config.rawHandshake = "no markers\r\n";
+    CHECK(WebSocketClientHandshake(config).makeRequest() == "no markers\r\n");
+}
+
+static void dnsPacketTests()
+{
+    std::string query;
+    CHECK(buildDnsQuery("irc.x81.ir.", 0x1234, 1, query));
+    CHECK(query == std::string("\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03irc\x03x81\x02ir\x00\x00\x01\x00\x01", 28));
+    for (const char* bad : { "", ".", "a..b", "bad name.com", "caf\xC3\xA9.com" })
+        CHECK(!buildDnsQuery(bad, 1, 1, query));
+    CHECK(!buildDnsQuery(std::string(64, 'a') + ".com", 1, 1, query));
+
+    // an answer: the question, a CNAME (compressed name), then two A records
+    const std::string head("\xAB\xCD\x81\x80\x00\x01\x00\x03\x00\x00\x00\x00", 12);
+    const std::string question("\x03" "foo\x02ir\x00\x00\x01\x00\x01", 12);
+    const std::string cname("\xC0\x0C\x00\x05\x00\x01\x00\x00\x00\x3C\x00\x06\x03" "bar\xC0\x0C", 18);
+    const std::string a1("\xC0\x0C\x00\x01\x00\x01\x00\x00\x00\x3C\x00\x04\xC0\x00\x02\x07", 16);
+    const std::string a2("\xC0\x0C\x00\x01\x00\x01\x00\x00\x00\x3C\x00\x04\x01\x02\x03\x04", 16);
+    std::vector<std::string> found;
+    std::string error;
+    CHECK(parseDnsAnswer(head + question + cname + a1 + a2, 0xABCD, 1, found, error));
+    CHECK(found.size() == 2 && found[0] == "192.0.2.7" && found[1] == "1.2.3.4");
+    CHECK(parseDnsAnswer(head + question + cname + a1 + a2, 0xABCD, 28, found, error) && found.empty());      // no AAAA record
+    CHECK(!parseDnsAnswer(head + question + cname + a1 + a2, 0x0001, 1, found, error));                       // another id
+    std::string nx = head + question;
+    nx[3] = '\x83';
+    CHECK(!parseDnsAnswer(nx, 0xABCD, 1, found, error) && error.find("NXDOMAIN") != std::string::npos);
+    CHECK(!parseDnsAnswer((head + question + cname + a1).substr(0, 50), 0xABCD, 1, found, error));            // cut
+    CHECK(!parseDnsAnswer("x", 0xABCD, 1, found, error));
+    std::string query2 = head + question;
+    query2[2] = '\x01';
+    CHECK(!parseDnsAnswer(query2, 0xABCD, 1, found, error));                                                  // not a response
+
+    // an address literal needs no DNS server
+    DnsOptions options;
+    options.server = "127.0.0.1";
+    CHECK(resolveViaDns("203.0.113.9", options, found, error) && found.size() == 1 && found[0] == "203.0.113.9");
+    CHECK(resolveViaDns("2001:db8::1", options, found, error) && found[0] == "2001:db8::1");
+    options.server = "not an address";
+    CHECK(!resolveViaDns("example.com", options, found, error) && error.find("not an IP address") != std::string::npos);
+
+    // without a DNS server the host name goes to the system resolver as it is
+    ServerAddressBook plain("vpn.example.com", "", 53);
+    plain.resolveNow();
+    CHECK(!plain.usesDns() && plain.next() == "vpn.example.com" && plain.next() == "vpn.example.com");
+}
+
+static void rawDataTests()
+{
+    // every member of the answer is kept, also the ones this library does not know; an unchanged answer moves only the account
+    JsonValue answer;
+    std::string error;
+    CHECK(JsonValue::parse(R"({"etag":"v1-a","serverTime":10,"changed":true,"futureField":{"x":[1,2]},
+        "account":{"username":"moj","enable":true,"profiles":[{"id":69,"name":"\u06cc\u06a9","status":"active","rateLimit":"10M/10M","rateUpload":"10M","rateDownload":"20M","somethingNew":7}]},
+        "settings":{"dns":"","refreshIntervalSeconds":1800,"newSetting":true},
+        "configs":[{"id":1,"name":"SV1","host":"irc.x81.ir","port":8080,"country":"DE","protocol":"tcp","sni":"mojz.ir","header":"","udpOverTcp":false,"minTunnels":1,"maxTunnels":4,"extra":"keep"},
+                   {"id":2,"name":"broken","host":"","port":0,"protocol":"quic"}],
+        "notices":[]})", answer, error));
+    VpnData data;
+    bool changed = false;
+    CHECK(data.apply(answer, false, changed, error) && changed);
+    CHECK(data.configs.size() == 1);                                         // the typed list holds only usable servers ...
+    JsonValue out = data.toJson();
+    CHECK(out["configs"].size() == 2 && out["configs"][0]["extra"].asString() == "keep" && out["configs"][1]["name"].asString() == "broken");     // ... the JSON everything
+    CHECK(out["futureField"]["x"][1].asInt() == 2 && out["settings"]["newSetting"].asBool() && out["changed"].asBool());
+    CHECK(out.path("account.profiles.0.somethingNew").asInt() == 7 && out.path("account.profiles.0.name").asString() == "\xDB\x8C\xDA\xA9");
+    const VpnProfile& profile = data.account.profiles[0];
+    CHECK(profile.rateLimit == "10M/10M" && profile.rateUpload == "10M" && profile.rateDownload == "20M");
+
+    JsonValue refresh;
+    CHECK(JsonValue::parse(R"({"etag":"v1-a","serverTime":99,"changed":false,"account":{"username":"moj","profiles":[]}})", refresh, error));
+    CHECK(data.apply(refresh, false, changed, error) && !changed);
+    out = data.toJson();
+    CHECK(out["serverTime"].asInt() == 99 && out.path("account.profiles").size() == 0);       // the account is new
+    CHECK(out["configs"].size() == 2 && out["futureField"]["x"].size() == 2 && out["settings"]["newSetting"].asBool());   // the rest is as before
+
+    // saved and restored: identical; nothing received yet: the empty state with the same members
+    VpnData restored;
+    CHECK(restored.apply(out, true, changed, error) && restored.toJson().dump() == out.dump() && restored.configs.size() == 1);
+    out = VpnData().toJson();
+    CHECK(out["etag"].asString().empty() && out["configs"].isArray() && out["notices"].isArray() && out["account"].isObject());
 }
 
 static void dataTests()
@@ -301,6 +431,7 @@ static void pause(int milliseconds)
 
 static std::string g_server;
 static std::string g_ca;
+static int g_dnsPort = 0;
 
 // A client for tests: the test server's address, no minimum gap.
 struct TestClient
@@ -603,7 +734,7 @@ static void apiTests()
 
     char* json = arspand_auth_data_json(auth);
     JsonValue data;
-    CHECK(json && parses(json, data) && data["configs"].size() == 2 && data["configs"][0]["id"].asInt() == 3 && data["settings"]["dns"].asString() == "1.1.1.1");
+    CHECK(json && parses(json, data) && data["configs"].size() == 4 && data["configs"][0]["id"].asInt() == 3 && data["settings"]["dns"].asString() == "1.1.1.1");
     CHECK(data["account"]["username"].asString() == "alice");
     char* answer = arspand_auth_last_answer(auth);
     CHECK(answer && parses(answer, data) && data["ok"].asBool());
@@ -615,7 +746,7 @@ static void apiTests()
     CHECK(arspand_auth_restore_data(other, json));
     arspand_free(json);
     char* restored = arspand_auth_data_json(other);
-    CHECK(restored && parses(restored, data) && data["configs"].size() == 2);
+    CHECK(restored && parses(restored, data) && data["configs"].size() == 4);      // (the JSON keeps all four entries, also the two unusable ones)
     arspand_free(restored);
     arspand_auth_clear_data(other);
     restored = arspand_auth_data_json(other);
@@ -666,19 +797,108 @@ static void apiTests()
     arspand_free(nullptr);
 }
 
+// The tunnel of a server entry: its name is known only to the DNS server of the settings, its header has a random part, and the number
+// of tunnels follows the screen (the test server plays ArsPandServer's handshake).
+static void tunnelTests()
+{
+    ArsPandAuth* auth = arspand_auth_create(g_server.c_str(), "core", "secret");
+    arspand_auth_set_verify_tls(auth, 0);
+    CHECK(arspand_auth_sync(auth) == ARSPAND_OK);
+
+    // every member of the answer is kept, also the ones the library does not know
+    char* raw = arspand_auth_data_json(auth);
+    JsonValue data;
+    CHECK(raw && parses(raw, data));
+    CHECK(data["unknownMember"]["kept"].asBool() && data["settings"]["futureSetting"].size() == 2 && data["settings"]["dns"].asString() == "127.0.0.1");
+    CHECK(data["configs"][0]["futureField"].asString() == "kept" && data["configs"][0]["name"].asString() == "Tun");
+    CHECK(data.path("account.profiles.0.rateLimit").asString() == "5M/5M");
+    arspand_free(raw);
+
+    CHECK(arspand_core_create_named(auth, "Nope", nullptr) == nullptr && std::string(arspand_last_error()).find("Nope") != std::string::npos);
+    const int listenPort = 20000 + static_cast<int>(std::chrono::steady_clock::now().time_since_epoch().count() % 20000);
+    const std::string options = R"({"listenAddress":"127.0.0.1","listenPort":)" + std::to_string(listenPort) + R"(,"dnsPort":)" + std::to_string(g_dnsPort) + "}";
+    ArsPandCore* core = arspand_core_create_named(auth, "Tun", options.c_str());
+    CHECK(core != nullptr);
+    std::atomic<int> code { -1 };
+    std::thread runner([&] { code = arspand_core_run(core); });
+
+    // the screen is on: the maximum of the server entry (3), reached through the name only the DNS server of the settings resolves
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 3; }, 20));
+    // the screen is off: only the minimum (1) stays, the idle ones close; they do not come back
+    arspand_core_set_screen_off(core, 1);
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 1; }, 10));
+    pause(2500);
+    CHECK(arspand_core_connected_tunnels(core) == 1);
+    // the screen is on again: up to the maximum
+    arspand_core_set_screen_off(core, 0);
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 3; }, 15));
+    // a screen that is off from the start: not more than the minimum is opened later on
+    arspand_core_stop(core);
+    runner.join();
+    CHECK(code == 0);
+    arspand_core_destroy(core);
+
+    ArsPandCore* sleeping = arspand_core_create_named(auth, "Tun", options.c_str());
+    arspand_core_set_screen_off(sleeping, 1);                    // before arspand_core_run
+    std::thread second([&] { code = arspand_core_run(sleeping); });
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(sleeping) == 1; }, 15));
+    pause(2000);
+    CHECK(arspand_core_connected_tunnels(sleeping) == 1);
+    arspand_core_stop(sleeping);
+    second.join();
+    arspand_core_destroy(sleeping);
+    arspand_auth_destroy(auth);
+}
+
+// The DNS client and the address book against the test DNS server.
+static void dnsTests()
+{
+    DnsOptions options;
+    options.server = "127.0.0.1";
+    options.port = static_cast<uint16_t>(g_dnsPort);
+    std::vector<std::string> found;
+    std::string error;
+    CHECK(resolveViaDns("irc.x81.ir", options, found, error) && found.size() == 2 && found[0] == "192.0.2.7" && found[1] == "2001:db8::7");   // IPv4 first
+    CHECK(resolveViaDns("vpn.test.invalid", options, found, error) && found.size() == 1 && found[0] == "127.0.0.1");        // no AAAA record
+    CHECK(!resolveViaDns("nothing.example", options, found, error) && error.find("NXDOMAIN") != std::string::npos);
+    options.port = 1;                                            // nobody listens
+    options.timeoutMs = 300;
+    options.attempts = 1;
+    CHECK(!resolveViaDns("irc.x81.ir", options, found, error) && !error.empty());
+    std::atomic<bool> cancel { true };
+    options.cancel = &cancel;
+    options.timeoutMs = 5000;
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!resolveViaDns("irc.x81.ir", options, found, error) && error == "cancelled" && std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+
+    ServerAddressBook book("irc.x81.ir", "127.0.0.1", static_cast<uint16_t>(g_dnsPort));
+    CHECK(book.usesDns() && book.next() == "irc.x81.ir");        // not resolved yet: the name
+    book.resolveNow();
+    CHECK(book.next() == "192.0.2.7" && book.next() == "2001:db8::7" && book.next() == "192.0.2.7");      // round robin
+    ServerAddressBook unknown("nothing.example", "127.0.0.1", static_cast<uint16_t>(g_dnsPort));
+    unknown.resolveNow();
+    CHECK(unknown.next() == "nothing.example");                  // the DNS server does not know it: the system resolver gets the name
+}
+
 int main(int argc, char** argv)
 {
-    if (argc >= 4 && std::strcmp(argv[1], "--https") == 0) {
+    if (argc >= 5 && std::strcmp(argv[1], "--https") == 0) {
         g_server = argv[2];
         g_ca = argv[3];
+        g_dnsPort = std::atoi(argv[4]);
         clientTests();
         apiTests();
+        dnsTests();
+        tunnelTests();
     } else {
         jsonTests();
         urlTests();
         resultTests();
         dataTests();
         adapterTests();
+        handshakeMarkerTests();
+        dnsPacketTests();
+        rawDataTests();
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
