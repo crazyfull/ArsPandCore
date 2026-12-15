@@ -100,8 +100,16 @@ endif()
 
 # ---------------------------------------------------------------------------- command line program
 if(ARSPAND_BUILD_CLI)
-    add_executable(ArsPandCoreCli src/main.cpp)
+    add_executable(ArsPandCoreCli src/main.cpp src/SystemCaBundle.cpp)
     target_link_libraries(ArsPandCoreCli PRIVATE ArsPandCore)
+    if(ARSPAND_USE_RIZWEB)
+        target_sources(ArsPandCoreCli PRIVATE src/AccountCli.cpp)       # sign in, choose a server entry, connect
+    else()
+        target_compile_definitions(ArsPandCoreCli PRIVATE ARSPAND_NO_ACCOUNT)
+    endif()
+    if(WIN32)
+        target_link_libraries(ArsPandCoreCli PRIVATE crypt32)           # the system root certificates (SystemCaBundle.cpp)
+    endif()
     if(ARSPAND_STATIC_CLI AND UNIX AND NOT APPLE AND NOT ANDROID)
         target_link_options(ArsPandCoreCli PRIVATE -static -static-libgcc -static-libstdc++)
     endif()
@@ -117,7 +125,8 @@ if(ARSPAND_BUILD_TESTS)
         find_package(Python3 COMPONENTS Interpreter)
         if(Python3_FOUND)
             add_test(NAME auth_client_https
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/authServerTest.py" "$<TARGET_FILE:ArsPandCoreTests>")
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/authServerTest.py" "$<TARGET_FILE:ArsPandCoreTests>"
+                        $<$<TARGET_EXISTS:ArsPandCoreCli>:$<TARGET_FILE:ArsPandCoreCli>>)
         endif()
     endif()
 endif()

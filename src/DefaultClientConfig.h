@@ -12,9 +12,10 @@ namespace DefaultClientConfig {
 constexpr const char* ListenAddress = "0.0.0.0";
 constexpr uint16_t ListenPort = 1080;
 
-// Where the tunnels connect to: the CDN edge (or ArsPandServer itself when there is no CDN).
-constexpr const char* CdnAddress = "irc.x81.ir";
-constexpr uint16_t CdnPort = 8080;
+// Where the tunnels connect to: the CDN edge (or ArsPandServer itself when there is no CDN). There is no default:
+// the address comes from the server entry the user selects (see AuthClient / VpnConfigAdapter) or from --cdn.
+constexpr const char* CdnAddress = "";
+constexpr uint16_t CdnPort = 0;
 
 // Websocket-style handshake sent as the first bytes of every tunnel connection.
 constexpr const char* HandshakeHost = "mojz.ir";

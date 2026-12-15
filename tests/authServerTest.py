@@ -10,6 +10,8 @@ import socket
 import struct
 import shutil
 import ssl
+import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -56,6 +58,16 @@ def data_for(user, etag):
             data["configs"] = [{"id": 7, "name": "Tun", "host": "vpn.test.invalid", "port": TUNNEL_PORT[0], "country": "DE", "protocol": "tcp",
                                 "sni": "", "header": base64.b64encode(header.encode()).decode(), "udpOverTcp": False,
                                 "minTunnels": 1, "maxTunnels": 3, "futureField": "kept"}]
+            data["notices"] = []
+            return data
+        if user == "cli":
+            header = "SSH /[random=10,160]/ HTTP/1.1\r\nHost: cli.example\r\n\r\n"
+            data["settings"] = {"dns": "", "refreshIntervalSeconds": 1800}
+            data["configs"] = [
+                {"id": 1, "name": "Other", "host": "127.0.0.1", "port": 1, "country": "DE", "protocol": "tcp", "sni": "",
+                 "header": "", "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 1},
+                {"id": 2, "name": "Chosen", "host": "127.0.0.1", "port": TUNNEL_PORT[0], "country": "NL", "protocol": "tcp", "sni": "",
+                 "header": base64.b64encode(header.encode()).decode(), "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 2}]
             data["notices"] = []
             return data
         data["configs"] = [
@@ -133,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, answer = error(401, "invalid_credentials", "Wrong username or password")
             elif user == "weird401":
                 status, answer = error(401, "something_else", "Unexpected")
-            elif user in ("alice", "dup", "tick", "seenbad", "core"):
+            elif user in ("alice", "dup", "tick", "seenbad", "core", "cli"):
                 answer = {"ok": True, "data": data_for(user, body.get("etag", ""))}
                 if user == "alice":
                     answer["data"]["echoPassword"] = password
@@ -227,6 +239,73 @@ def run(command, **kwargs):
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
 
 
+def check_cli(cli, port, ca):
+    """ArsPandCoreCli: sign in, list, choose by name, connect (the fake tunnel server sees the handshake of that entry only)."""
+    base = [cli, "--server", "https://127.0.0.1:%d" % port, "--ca", ca, "--password", "secret"]
+    listing = subprocess.run(base + ["--user", "cli", "--list"], capture_output=True, text=True, timeout=30)
+    if listing.returncode != 0 or "Chosen" not in listing.stdout or "Other" not in listing.stdout or "Account: cli" not in listing.stdout:
+        problems.append("cli --list: rc=%d %r %r" % (listing.returncode, listing.stdout, listing.stderr))
+    refused = subprocess.run(base + ["--user", "nobody", "--list"], capture_output=True, text=True, timeout=30)
+    if refused.returncode != 4 or "Wrong username or password" not in refused.stderr:
+        problems.append("cli wrong password: rc=%d %r" % (refused.returncode, refused.stderr))
+    ambiguous = subprocess.run(base + ["--user", "cli"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    if ambiguous.returncode != 2 or "--config" not in ambiguous.stderr:
+        problems.append("cli without a choice: rc=%d %r" % (ambiguous.returncode, ambiguous.stderr))
+    missing = subprocess.run(base + ["--user", "cli", "--config", "Nope"], capture_output=True, text=True, timeout=30)
+    if missing.returncode != 2:
+        problems.append("cli unknown config: rc=%d" % missing.returncode)
+    if os.name == "posix":      # in a terminal the list is shown and the choice is asked for (password too)
+        import pty
+        master, slave = pty.openpty()
+        interactive = subprocess.Popen([cli, "--server", "https://127.0.0.1:%d" % port, "--ca", ca, "--user", "cli"],
+                                       stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+        os.close(slave)
+        shown = b""
+        sent = []
+        end = time.time() + 20
+        while time.time() < end and b"Connecting to Chosen" not in shown:
+            ready, _, _ = select.select([master], [], [], 0.2)
+            if ready:
+                try:
+                    shown += os.read(master, 4096)
+                except OSError:
+                    break
+            if b"Password: " in shown and "p" not in sent:
+                os.write(master, b"secret\n")
+                sent.append("p")
+            if b"Connect to (" in shown and "c" not in sent:
+                os.write(master, b"2\n")
+                sent.append("c")
+        interactive.terminate()
+        interactive.wait(timeout=10)
+        os.close(master)
+        if b"Connecting to Chosen" not in shown or b"secret" in shown:
+            problems.append("cli in a terminal: %r" % shown)
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    listen = "127.0.0.1:%d" % probe.getsockname()[1]
+    probe.close()
+    before = len(tunnel_requests)
+    process = subprocess.Popen(base + ["--user", "cli", "--config", "chosen", "--listen", listen],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.time() + 20
+    while time.time() < deadline and len(tunnel_requests) - before < 2:
+        time.sleep(0.1)
+    process.terminate()
+    try:
+        out, err = process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        out, err = process.communicate()
+        problems.append("cli did not stop on SIGTERM")
+    mine = tunnel_requests[before:]
+    if len(mine) < 2 or not all(re.fullmatch(r"SSH /[A-Za-z0-9]{10,160}/ HTTP/1\.1", line) for line in mine):
+        problems.append("cli tunnels: %r\n%s\n%s" % (mine, out, err))
+    if "Connecting to Chosen" not in out:
+        problems.append("cli output: %r" % out)
+    print("cli: %d tunnel handshakes of the chosen entry" % len(mine))
+
+
 def main():
     if not shutil.which("openssl"):
         print("openssl not found: skipped")
@@ -254,6 +333,8 @@ def main():
         serve_dns()
 
         result = subprocess.run([tests, "--https", "127.0.0.1:%d" % port, work + "/server.pem", str(DNS_PORT[0])], timeout=180)
+        if len(sys.argv) > 2:
+            check_cli(sys.argv[2], port, work + "/server.pem")
         server.shutdown()
         if problems:
             print("server side problems:", *problems, sep="\n  ")

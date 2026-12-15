@@ -182,15 +182,42 @@ configuration of `ClientApplication`: host, port, TCP or TLS with the right SNI,
 * Needs RizWEB (`ARSPAND_USE_RIZWEB`, on by default). Tests: `-DARSPAND_BUILD_TESTS=ON`, then `ctest` (unit tests, and an HTTPS test server
   written in Python that plays the API; needs `openssl` and `python3`, otherwise that part is skipped).
 
+## The command line program
+
+`ArsPandCoreCli` has no built-in server: it signs in to your VPN server, shows what the account may use and connects to the entry you pick.
+
+```
+ArsPandCoreCli --server https://vpn.example.com:2053 --user ali --password secret
+```
+
+1. It signs in (`POST /api/client/v1/sync`) and prints the account (plans, time and traffic left) and the notices.
+2. It lists the servers of the account (`[id] name country protocol host:port tunnels min-max`).
+3. You choose one (`--config NAME|ID`; without it you are asked, and with a single entry it is taken). Everything the tunnel needs (host, port,
+   TCP/TLS, SNI, handshake header, UDP, minimum / maximum tunnels, DNS) comes from that entry; then the local SOCKS5 listener
+   (`--listen`, default `0.0.0.0:1080`) starts and the sync timer keeps running. A refused account stops the program; a changed entry is reported
+   (restart to apply it).
+
+Without `--password` the `ARSPAND_PASSWORD` variable is used, else the password is asked for (not echoed): a password given as an
+argument is visible to other users of the machine. `--list` only signs in and shows the account and servers. `--seller NAME` answers a
+`seller_required`. Exit codes: 0 clean stop, 1 cannot listen, 2 usage / bad choice, 3 TLS unavailable, 4 account refused, 5 no connection to the server.
+
+The HTTPS certificate of `--server` is verified against the system roots (Windows: exported from the "ROOT" store of Windows; macOS and Linux:
+the usual bundle files); `--ca FILE` uses a private CA instead, `--insecure` turns the check off (tests only). The tunnel certificate of TLS entries
+is verified only with `--tls-verify` / `--tls-ca`.
+
+**Manual mode** (no account, for tests and servers): `--cdn IP:PORT` with the options in the table below sets everything by hand. There is no default
+tunnel address any more.
+
 ## Configuration
 
 Static defaults live in `src/DefaultClientConfig.h` (edit + rebuild). Every value can be
-overridden at run time:
+overridden at run time. The tunnel options below (`--host`, `--path`, `--ws-key`, `--tunnels`, ...) are the manual mode; in account mode the
+server entry decides them.
 
 | option | default | meaning |
 |---|---|---|
 | `--listen IP:PORT` | `0.0.0.0:1080` | local SOCKS5 listener (`127.0.0.1`, `::1` or `localhost`: listens on IPv4 **and** IPv6 loopback, same port) |
-| `--cdn IP:PORT` | `irc.cdn.ir:8080` | where the tunnels connect (CDN edge or the server) |
+| `--cdn IP:PORT` | none | **manual mode:** where the tunnels connect (CDN edge or the server) |
 | `--host NAME` | `mojz.ir` | `Host` header of the upgrade request |
 | `--path PATH` | `/` | request path |
 | `--ws-key KEY` | `dGhlIHNhbXBsZSBub25jzQ==` | `Sec-WebSocket-Key` (must match the server) |
@@ -203,7 +230,7 @@ overridden at run time:
 | `--keepalive SEC` | 30 | mux ping interval, 0 = off |
 | `--handshake-timeout SEC` | 10 | time allowed for connect + handshake |
 | `--max-streams N` | 32768 | concurrent streams per tunnel (keep <= the server's) |
-| `--udp` | off | carry UDP too: UDP-over-TCP (SOCKS5 command 0x05, hev `udp: 'tcp'`) on a separate tunnel |
+| `--udp` | off (the server entry may switch it on) | carry UDP too: UDP-over-TCP (SOCKS5 command 0x05, hev `udp: 'tcp'`) on a separate tunnel |
 | `--udp-idle SEC` | 60 | close the UDP tunnel after SEC without datagrams, 0 = never |
 | `--udp-idle-screen-off SEC` | 15 | same, while `ClientApplication::setScreenOff(true)` is in effect |
 | `--udp-keepalive SEC` | 30 | mux ping interval of the UDP tunnel |
