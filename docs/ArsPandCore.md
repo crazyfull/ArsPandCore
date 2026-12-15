@@ -123,6 +123,11 @@ reports it to the server in the background and re-sends after a failure.
 already deleted its copy of settings, servers and notices and stopped trying: the app must **disconnect, delete its saved
 copy** of the data, keep URL and username, and ask for a new password (`arspand_auth_set_credentials()` makes the timer try at once).
 
+**Refused tunnel login.** ArsPandServer checks the same user name and password at every tunnel connection. If `arspand_core_auth_refused()` grows
+(or the log shows `refused the user name / password`) the account no longer works on that server: call `arspand_auth_sync` (it answers
+`INVALID_CREDENTIALS` when the password really changed; "Wrong password later" above), and after a new password create a new core. The library
+retries a refused tunnel only every 30 s on its own.
+
 ## 5. C API reference
 
 All in `ArsPandCore.h` (comments there are the full reference). Summary:
@@ -147,7 +152,8 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_last_answer()` | the raw body of the last answer |
 | `arspand_auth_notices_json()`, `_mark_notices_shown(ids, n)` | notices to show / report |
 | `arspand_core_create(auth, id, options_json)`, `arspand_core_create_named(auth, name, options_json)` | tunnel to the server with this id / name (the first with that name); options below |
-| `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened |
+| `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened, 3 = TLS not available, 6 = user name / password longer than 255 bytes |
+| `arspand_core_auth_refused(core)` | how many tunnel connections ArsPandServer refused because of the user name / password. When it grows: `arspand_auth_sync` (the password may have changed; section 4) and create a new core |
 | `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; **screen off: only `minTunnels` stay and the UDP idle time is shorter; on: up to `maxTunnels`**. Call it from the screen on/off events, also before `arspand_core_run` |
 
 Status values: `ARSPAND_OK 0`, `INVALID_CREDENTIALS 1`, `ACCOUNT_DISABLED 2`, `SELLER_REQUIRED 3`, `TOO_MANY_ATTEMPTS 4`,
@@ -167,10 +173,16 @@ tunnel needs is taken from that entry and from the settings of the same data:
 |---|---|
 | `host`, `port` | where the tunnels connect |
 | `protocol` | `tls`: TLS with the server name `sni` (or `host` when `sni` is empty); `tcp`: plain |
-| `header` | the handshake: Base64 decoded and sent **as it is** as the first bytes of every connection; `[random=10,160]` in it becomes a new random string (10..160 letters and digits) for every connection; an empty header = no handshake, the mux protocol starts at once |
+| `header` | the handshake: Base64 decoded and sent **as it is** as the first bytes of every connection; `[random=10,160]` in it becomes a new random string (10..160 letters and digits) for every connection; an empty header = no handshake, the login starts at once |
 | `udpOverTcp` | UDP over the tunnel |
 | `minTunnels`, `maxTunnels` | the screen-aware number of tunnels: **up to `maxTunnels` while the screen is on, `minTunnels` while it is off** (`arspand_core_set_screen_off`); the extra tunnels are closed when they carry no stream, and open again when the screen turns on |
 | `settings.dns` | the DNS server that resolves `host` (UDP, with the system resolver as the fallback); empty = the system resolver |
+
+**The login.** After the handshake and before any mux frame every tunnel connection sends the **user name and password of the account the
+sync used** (`arspand_auth_create` / `set_credentials`; the core copies them when it is created, so a changed password needs a new core)
+and waits for ArsPandServer's answer (RFC 1929 messages, see the README "Tunnel protocol"). A tunnel counts as connected
+(`arspand_core_connected_tunnels`) only after the server accepted the login. If it refuses (`arspand_core_auth_refused` grows, a warning
+`refused the user name / password` is logged), the connection is closed and the next try of that tunnel waits 30 s.
 
 The app never resolves the host name itself and never replaces it by an IP. `country`, `name` and the rest are for the UI.
 
@@ -339,6 +351,7 @@ func currentData() -> Data? {
 | Retry 30 s / 1 / 2 / 5 min, 429 >= 5 min, at most one sync per 10 s | library |
 | Only 401 `invalid_credentials` deletes data; every other failure keeps it | library |
 | After 401: disconnect, delete the saved copy, keep URL and username, ask for a new password | **app** |
+| `arspand_core_auth_refused()` grows: sync again, and create a new core after a new password (the core keeps the password it was created with) | **app** |
 | 403 `account_disabled`: keep the data, show the message, may refuse to start tunnels | **app** |
 | Save URL, username, password (and seller) in the OS secure storage after the first successful sync; never log or put in a URL | **app** |
 | Sync at start, after every foreground (`request_now`), then by the timer | **app** (timer: library) |
@@ -366,9 +379,10 @@ inside its own callback; call `arspand_core_destroy` only after `arspand_core_ru
 * **iOS is not built or tested yet** (section 8.1). Android is built for the four ABIs and compiled, but not run, in CI. The Linux build runs the tests.
 * The number of tunnels follows only the **screen** (max on, min off). It does not grow or shrink with the load.
 * An empty `header` means "no handshake" and a non-empty one is sent as it is and must be answered with an `HTTP/1.1 101` response (the
-  `Sec-WebSocket-Accept` value is not checked). This is how the existing ArsPandServer protocol was read: confirm it with the server side.
+  `Sec-WebSocket-Accept` value is not checked). ArsPandServer accepts every handshake, also a request with only the login (no handshake).
 * `[random=a,b]` in a header (random letters and digits, a..b of them, new for every connection) is not in the API document; it is in the data of
-  the real server, and only the client can make it per connection. Confirm with the server side that letters and digits are what it expects.
+  the real server, and only the client can make it per connection. ArsPandServer accepts any text, so letters and digits are fine.
+* The login is the account of the sync: when the password changes, the app signs in again and creates a new core (a running core keeps the old one).
 * The DNS server is asked directly over UDP (port 53), outside the tunnel, before the tunnel exists. On Android the app must be excluded from its own VPN
   (`addDisallowedApplication`) so that this and the sync request do not loop into the tunnel.
 * `listenAddress` defaults to `localhost` (both loopbacks) in the C API; the command line tool still defaults to `0.0.0.0`.

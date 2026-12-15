@@ -26,6 +26,10 @@ public:
 
     // Thread-safe: how many tunnels are connected right now (handshake done). Updated by the loop
     // after every pass, so it follows connects and drops within a moment.
+    // Tunnel connections the server refused because of the user name / password (0 while all is well). An app that sees it
+    // grow signs in again (the password may have changed) and recreates the core.
+    unsigned authRefusedCount() const { return m_authRefused; }
+
     int connectedTunnelCount() const {
         return m_connectedTunnels;
     }
@@ -48,6 +52,7 @@ private:
     ServerAddressBook m_addresses;
     std::atomic<bool> m_stopRequested { false };
     std::atomic<int> m_connectedTunnels { 0 };
+    std::atomic<unsigned> m_authRefused { 0 };
     std::atomic<int> m_udpTunnelUp { 0 };
     std::atomic<bool> m_screenOff { false };
     std::mutex m_loopMutex;                     // guards m_loop

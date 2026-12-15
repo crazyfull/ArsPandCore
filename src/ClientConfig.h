@@ -28,6 +28,12 @@ struct ClientConfig {
     bool useRawHandshake = false;
     std::string rawHandshake;
 
+    // The VPN account, sent to ArsPandServer after the handshake and before the first mux frame (TunnelAuthentication.h). The tunnel
+    // is used only when the server accepts them; a refusal closes the connection. Empty |authUsername| = no authentication step
+    // (only for talking to a server that does not ask for one). At most 255 bytes each.
+    std::string authUsername;
+    std::string authPassword;
+
     bool useTls = DefaultClientConfig::UseTls;
     bool tlsVerifyPeer = DefaultClientConfig::TlsVerifyPeer;
     std::string tlsServerName = DefaultClientConfig::TlsServerName;     // empty = handshakeHost

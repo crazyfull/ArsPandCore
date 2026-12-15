@@ -60,6 +60,11 @@ int ClientApplication::run(bool handleSignals)
         installTerminationHandler();
     setLogLevel(m_config.verbose ? LOG_DEBUG : LOG_INFO);
 
+    if (!m_config.authUsername.empty() && (m_config.authUsername.size() > 255 || m_config.authPassword.size() > 255)) {
+        NR_LOG(LOG_ERROR, "[client] the user name and the password must be at most 255 bytes");
+        return 6;
+    }
+
     const int maxConnections = raiseFileDescriptorLimit();
 
     // Declared before the loop so that it outlives it: while the loop closes its sockets they call
@@ -145,6 +150,7 @@ int ClientApplication::run(bool handleSignals)
         pool->setScreenOff(m_screenOff);
         pool->tick(loop.getCachedNowMs());
         m_connectedTunnels = static_cast<int>(pool->connectedCount());
+        m_authRefused = pool->authRefusedCount();
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;
     }
 

@@ -28,6 +28,8 @@ seen_calls = {"seenbad": 0}
 lock = threading.Lock()
 
 tunnel_requests = []     # first line of the handshake of every tunnel connection
+tunnel_logins = []       # (user, password, accepted) of every login on a tunnel connection
+login_problems = []      # bytes on a tunnel connection where the login was expected
 tunnel_open = [0, 0]     # open now, most open at once
 TUNNEL_PORT = [0]
 DNS_PORT = [0]
@@ -67,7 +69,9 @@ def data_for(user, etag):
                 {"id": 1, "name": "Other", "host": "127.0.0.1", "port": 1, "country": "DE", "protocol": "tcp", "sni": "",
                  "header": "", "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 1},
                 {"id": 2, "name": "Chosen", "host": "127.0.0.1", "port": TUNNEL_PORT[0], "country": "NL", "protocol": "tcp", "sni": "",
-                 "header": base64.b64encode(header.encode()).decode(), "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 2}]
+                 "header": base64.b64encode(header.encode()).decode(), "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 2},
+                {"id": 3, "name": "Bare", "host": "127.0.0.1", "port": TUNNEL_PORT[0], "country": "NL", "protocol": "tcp", "sni": "",
+                 "header": "", "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 1}]
             data["notices"] = []
             return data
         data["configs"] = [
@@ -164,7 +168,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Tunnel(threading.Thread):
-    """A fake tunnel server: reads the handshake, answers 101, then keeps the connection open."""
+    """A fake ArsPandServer: reads the handshake (when the first byte is not the login's 0x01), answers 101, reads the login
+    (RFC 1929: 0x01 ULEN UNAME PLEN PASSWD), accepts the password "secret" with 0x01 0x00 and refuses everything else with
+    0x01 0x01 and a close; then it keeps the connection open and reads the mux frames."""
     def __init__(self, connection):
         super().__init__(daemon=True)
         self.connection = connection
@@ -175,13 +181,39 @@ class Tunnel(threading.Thread):
             tunnel_open[1] = max(tunnel_open[1], tunnel_open[0])
         try:
             data = b""
-            while b"\r\n\r\n" not in data:
+            while data[:1] != b"\x01" and b"\r\n\r\n" not in data:        # no handshake: the login is the first thing
                 chunk = self.connection.recv(4096)
                 if not chunk:
                     return
                 data += chunk
-            tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
-            self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n")
+            if data[:1] != b"\x01":
+                end = data.index(b"\r\n\r\n") + 4
+                tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
+                self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n")
+                data = data[end:]
+            else:
+                with lock:
+                    tunnel_requests.append("(no handshake)")
+            # the login
+            while True:
+                if len(data) >= 2 and len(data) >= 3 + data[1] and len(data) >= 3 + data[1] + data[2 + data[1]]:
+                    break
+                chunk = self.connection.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            ulen = data[1]
+            user = data[2:2 + ulen]
+            plen = data[2 + ulen]
+            password = data[3 + ulen:3 + ulen + plen]
+            if data[0] != 1 or ulen == 0:
+                login_problems.append(data[:20])
+            accepted = password == b"secret"
+            with lock:
+                tunnel_logins.append((user.decode(), password.decode(), accepted))
+            self.connection.sendall(b"\x01\x00" if accepted else b"\x01\x01")
+            if not accepted:
+                return
             while self.connection.recv(4096):
                 pass
         except OSError:
@@ -300,6 +332,20 @@ def check_cli(cli, port, ca):
         problems.append("cli output: %r" % out)
     print("cli: %d tunnel handshakes of the chosen entry" % len(mine))
 
+    # an entry without a header: no handshake at all, the login is the first thing on the connection
+    logins_before = len(tunnel_logins)
+    requests_before = len(tunnel_requests)
+    process = subprocess.Popen(base + ["--user", "cli", "--config", "Bare", "--listen", listen], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.time() + 20
+    while time.time() < deadline and len(tunnel_logins) == logins_before:
+        time.sleep(0.1)
+    process.kill()
+    process.communicate(timeout=10)
+    if not (len(tunnel_logins) > logins_before and tunnel_logins[logins_before] == ("cli", "secret", True)):
+        problems.append("cli without a handshake: %r" % tunnel_logins[logins_before:])
+    if tunnel_requests[requests_before:requests_before + 1] != ["(no handshake)"]:
+        problems.append("cli without a handshake: %r" % tunnel_requests[requests_before:])
+
 
 def main():
     if not shutil.which("openssl"):
@@ -342,11 +388,19 @@ def main():
         if not any(12 in ids for ids in seen_ids):
             problems.append("notices/seen never received notice 12")
         # the tunnels: the handshake bytes of the server entry went out untouched, with a new random part every time
-        paths = [re.fullmatch(r"SSH /([A-Za-z0-9]{10,160})/ HTTP/1\.1", line) for line in tunnel_requests]
-        if len(tunnel_requests) < 3 or not all(paths):
+        handshakes = [line for line in tunnel_requests if line != "(no handshake)"]
+        paths = [re.fullmatch(r"SSH /([A-Za-z0-9]{10,160})/ HTTP/1\.1", line) for line in handshakes]
+        if len(handshakes) < 3 or not all(paths):
             problems.append("tunnel handshakes: %r" % tunnel_requests)
         elif len({m.group(1) for m in paths}) != len(paths):
             problems.append("the random part of the handshake repeated")
+        # the login of the tunnels: the account of the sync, once per connection, before anything else
+        users = {(user, password) for user, password, _ in tunnel_logins}
+        if not users <= {("core", "secret"), ("core", "wrong"), ("cli", "secret")} or ("core", "wrong") not in users:
+            problems.append("tunnel logins: %r" % sorted(users))
+        if any(accepted != (password == "secret") for _, password, accepted in tunnel_logins) or login_problems:
+            problems.append("login bytes: %r %r" % (tunnel_logins, login_problems))
+        print("tunnel logins: %d (%d refused)" % (len(tunnel_logins), sum(1 for _, _, ok in tunnel_logins if not ok)))
         if tunnel_open[1] < 3:
             problems.append("never more than %d tunnels at once (max is 3)" % tunnel_open[1])
         print("tunnel connections: %d, most open at once: %d" % (len(tunnel_requests), tunnel_open[1]))

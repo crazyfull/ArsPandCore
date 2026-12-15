@@ -301,7 +301,7 @@ void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, in
 // ---- ArsPandCore
 
 // The tunnel to |server| of |data| (the options, the DNS server of the settings, the screen-aware tunnel count ...).
-static ArsPandCore* createCore(const VpnData& data, const VpnConfig* server, const std::string& missing, const char* options_json)
+static ArsPandCore* createCore(const AuthClient& account, const VpnData& data, const VpnConfig* server, const std::string& missing, const char* options_json)
 {
     if (!server) {
         t_lastError = missing;
@@ -319,6 +319,13 @@ static ArsPandCore* createCore(const VpnData& data, const VpnConfig* server, con
         t_lastError = error;
         return nullptr;
     }
+    // the tunnels log in to ArsPandServer with the account of the sync (a password changed later needs a new core)
+    config.authUsername = account.username();
+    config.authPassword = account.password();
+    if (config.authUsername.empty() || config.authUsername.size() > 255 || config.authPassword.size() > 255) {
+        t_lastError = "the user name must be 1..255 bytes and the password at most 255 bytes";
+        return nullptr;
+    }
     try {
         return new ArsPandCore(config);
     } catch (const std::bad_alloc&) {
@@ -334,7 +341,7 @@ ArsPandCore* arspand_core_create(ArsPandAuth* auth, long long config_id, const c
         return nullptr;
     }
     const VpnData data = auth->client.data();
-    return createCore(data, data.findConfig(config_id), "there is no server with id " + std::to_string(config_id), options_json);
+    return createCore(auth->client, data, data.findConfig(config_id), "there is no server with id " + std::to_string(config_id), options_json);
 }
 
 ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, const char* options_json)
@@ -351,7 +358,7 @@ ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, cons
             break;
         }
     }
-    return createCore(data, server, "there is no server named \"" + text(name) + "\"", options_json);
+    return createCore(auth->client, data, server, "there is no server named \"" + text(name) + "\"", options_json);
 }
 
 int arspand_core_run(ArsPandCore* core)
@@ -368,6 +375,11 @@ void arspand_core_stop(ArsPandCore* core)
 int arspand_core_connected_tunnels(ArsPandCore* core)
 {
     return core ? core->application.connectedTunnelCount() : 0;
+}
+
+unsigned arspand_core_auth_refused(ArsPandCore* core)
+{
+    return core ? core->application.authRefusedCount() : 0;
 }
 
 int arspand_core_udp_tunnel_up(ArsPandCore* core)

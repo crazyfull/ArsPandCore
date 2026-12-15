@@ -22,7 +22,7 @@ constexpr const char* HandshakeHost = "mojz.ir";
 constexpr const char* HandshakePath = "/";
 constexpr const char* WebSocketKey = "dGhlIHNhbXBsZSBub25jzQ==";
 // Value of Sec-WebSocket-Accept the 101 response must contain (empty = do not check).
-constexpr const char* ExpectedWebSocketAccept = "dGhlIHNhbXBsZSBub25jzQ=";
+constexpr const char* ExpectedWebSocketAccept = "";   // empty = the Sec-WebSocket-Accept of the 101 answer is not checked
 
 // TLS (HTTPS) for the tunnel connections. The handshake request is sent inside the TLS session.
 // The client needs no certificate or key. By default the server certificate is NOT verified, so
@@ -75,6 +75,9 @@ constexpr int UdpRetryDelayMs = 1000;
 // Delay before a lost tunnel is re-established; doubles on every failure up to the maximum.
 constexpr int ReconnectInitialDelayMs = 500;
 constexpr int ReconnectMaxDelayMs = 10000;
+// After a tunnel was refused because of the user name / password: wait this long before the next try (the same wrong
+// password every half second would be a flood; the sync timer may bring a new password meanwhile)
+constexpr int AuthRefusedRetryDelayMs = 30000;
 
 } // namespace DefaultClientConfig
 

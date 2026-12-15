@@ -267,6 +267,8 @@ int runAccountMode(const CliOptions& options, const ClientConfig& base)
         return 2;
     }
     config.udpEnabled = config.udpEnabled || base.udpEnabled;           // --udp adds to what the entry says
+    config.authUsername = options.user;                                 // the tunnels log in to the server with the same account
+    config.authPassword = password;
     if (config.useTls && config.tlsVerifyPeer && config.tlsCaFile.empty())
         config.tlsCaFile = systemCaBundleFile();
 
