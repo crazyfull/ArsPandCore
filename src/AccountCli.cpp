@@ -113,6 +113,7 @@ void printAccount(const VpnAccount& account)
             std::printf(", speed: %s", profile.rateLimit.c_str());
         std::printf("\n");
     }
+    std::fflush(stdout);
 }
 
 void printConfigs(const std::vector<VpnConfig>& configs)
@@ -123,6 +124,7 @@ void printConfigs(const std::vector<VpnConfig>& configs)
                     config.host.c_str(), config.port);
         std::printf("   tunnels %d-%d%s\n", config.minTunnels, config.maxTunnels, config.udpOverTcp ? "  udp" : "");
     }
+    std::fflush(stdout);
 }
 
 const VpnConfig* findConfig(const std::vector<VpnConfig>& configs, const std::string& selector)
@@ -214,6 +216,7 @@ int runAccountMode(const CliOptions& options, const ClientConfig& base)
         std::printf("\n%s%s%s\n", notice.title.c_str(), notice.title.empty() ? "" : "\n", notice.body.c_str());
         auth.markNoticesShown({ notice.id });
     }
+    std::fflush(stdout);
     if (data.configs.empty()) {
         std::fprintf(stderr, "\nthe server offers no connection for this account\n");
         releaseSystemCaBundle();
@@ -255,6 +258,7 @@ int runAccountMode(const CliOptions& options, const ClientConfig& base)
     }
     const VpnConfig selected = *chosen;
     std::printf("\nConnecting to %s (%s:%d, %s) ...\n", selected.name.c_str(), selected.host.c_str(), selected.port, selected.protocol.c_str());
+    std::fflush(stdout);
 
     ClientConfig config;
     if (!makeClientConfig(selected, data.settings, base, config, error)) {
