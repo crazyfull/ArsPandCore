@@ -155,7 +155,9 @@ void TunnelPool::onTunnelClosed(ClientTunnel& tunnel)
         m_udpTunnel = nullptr;
         m_udpReady = false;
         if (!wasReady)
-            m_udpNextAttemptMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(DefaultClientConfig::UdpRetryDelayMs);
+            m_udpNextAttemptMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(m_udpAuthRefused ? DefaultClientConfig::AuthRefusedRetryDelayMs
+                                                                                                   : DefaultClientConfig::UdpRetryDelayMs);
+        m_udpAuthRefused = false;
         NR_LOG(LOG_INFO, "[client] UDP tunnel closed");
         failUdpWaiters();       // only flows that were still waiting
         return;
@@ -170,6 +172,19 @@ void TunnelPool::onTunnelClosed(ClientTunnel& tunnel)
     slot->tunnel = nullptr;
     slot->ready = false;
     scheduleReconnect(index);
+}
+
+void TunnelPool::onAuthRefused(ClientTunnel& tunnel)
+{
+    m_authRefused++;
+    if (&tunnel == m_udpTunnel) {
+        m_udpAuthRefused = true;
+        return;
+    }
+
+    size_t index = 0;
+    if (TunnelSlot* slot = findSlot(tunnel, index))
+        slot->reconnectDelayMs = std::max(slot->reconnectDelayMs, DefaultClientConfig::AuthRefusedRetryDelayMs);
 }
 
 void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)

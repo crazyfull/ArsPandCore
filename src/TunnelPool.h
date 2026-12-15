@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <atomic>
 #include <vector>
 
 class ClientTunnel;
@@ -89,6 +90,11 @@ public:
     void onTunnelReady(ClientTunnel& tunnel);
     void onTunnelClosed(ClientTunnel& tunnel);
     void onTunnelGoAway(ClientTunnel& tunnel);
+    // The server refused the user name / password of this tunnel: the next try waits DefaultClientConfig::AuthRefusedRetryDelayMs.
+    void onAuthRefused(ClientTunnel& tunnel);
+
+    // Thread-safe: how many tunnel connections the server refused because of the user name / password since the start.
+    uint32_t authRefusedCount() const { return m_authRefused; }
 
 private:
     void connectUdpTunnel();
@@ -118,6 +124,8 @@ private:
     std::vector<UdpTunnelWaiter*> m_udpWaiters;
     uint64_t m_udpLastActivityMs = 0;
     uint64_t m_udpNextAttemptMs = 0;
+    bool m_udpAuthRefused = false;          // the UDP tunnel was just refused: its retry waits longer
+    std::atomic<uint32_t> m_authRefused { 0 };
     bool m_screenOff = false;
     uint64_t m_nowMs = 0;
 };

@@ -23,6 +23,8 @@ int main(int argc, char** argv)
     if (!options.manual)
         return runAccountMode(options, config);
 #endif
+    config.authUsername = options.user;             // manual mode: --user / --password are the login of the tunnel (none = no login step)
+    config.authPassword = options.password;
     ClientApplication application(config);
     return application.run();
 }

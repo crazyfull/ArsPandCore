@@ -105,7 +105,8 @@ ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, cons
  * cannot be opened. Give it its own thread. */
 int arspand_core_run(ArsPandCore* core);
 void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
-int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels with a finished handshake right now */
+int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels that finished the handshake AND the login right now */
+unsigned arspand_core_auth_refused(ArsPandCore* core);      /* tunnel connections ArsPandServer refused because of the user name / password since the start; when it grows: sign in again (arspand_auth_sync), the password may have changed, and create a new core */
 int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
 void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);    /* 1: only the server's minTunnels stay (idle extra ones close), shorter UDP idle time; 0: up to maxTunnels */
 void arspand_core_destroy(ArsPandCore* core);       /* after arspand_core_run has returned */

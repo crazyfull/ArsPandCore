@@ -847,6 +847,19 @@ static void tunnelTests()
     arspand_core_stop(sleeping);
     second.join();
     arspand_core_destroy(sleeping);
+
+    // A password the tunnel server refuses: no tunnel becomes ready, every connection is refused once and then the pool waits
+    // (30 s) instead of hammering the server with the same wrong password.
+    arspand_auth_set_credentials(auth, "core", "wrong");
+    ArsPandCore* refused = arspand_core_create_named(auth, "Tun", options.c_str());
+    CHECK(refused != nullptr);
+    std::thread third([&] { code = arspand_core_run(refused); });
+    CHECK(waitUntil([&] { return arspand_core_auth_refused(refused) == 3; }, 15));      // the maximum of the entry (3) was tried
+    pause(2500);
+    CHECK(arspand_core_auth_refused(refused) == 3 && arspand_core_connected_tunnels(refused) == 0);
+    arspand_core_stop(refused);
+    third.join();
+    arspand_core_destroy(refused);
     arspand_auth_destroy(auth);
 }
 

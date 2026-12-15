@@ -385,6 +385,18 @@ AuthResult AuthClient::exchange(bool fromTimer)
 
 // ---- data
 
+std::string AuthClient::username() const
+{
+    std::lock_guard<std::mutex> lock(m_state->mutex);
+    return m_state->settings.user;
+}
+
+std::string AuthClient::password() const
+{
+    std::lock_guard<std::mutex> lock(m_state->mutex);
+    return m_state->settings.password;
+}
+
 VpnData AuthClient::data() const
 {
     std::lock_guard<std::mutex> lock(m_state->mutex);

@@ -18,10 +18,23 @@ application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServ
   (`runOnce(100 ms)`) and `TunnelPool::tick()` starts the reconnects that are due. (The netRector
   version's `--threads` option does not exist here.)
 
-## Handshake
+## Tunnel protocol: handshake, login, mux
 
-Right after the TCP connection (and TLS, if used) is established, and before anything else, the client sends the
-handshake and waits for the `HTTP/1.1 101` response. Only then are Yamux frames exchanged.
+A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServer's `docs/PROTOCOL.md`):
+
+1. **Handshake**: right after TCP (and TLS, if used) the client sends the handshake and waits for the `HTTP/1.1 101` response.
+   ArsPandServer accepts every handshake (any text that ends with a blank line, CRLF or LF).
+2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync; messages of RFC 1929:
+   `0x01 ULEN UNAME PLEN PASSWD`) and waits for the answer `0x01 0x00`. Any other answer (`0x01 0x01`) means the server refused the account:
+   the client closes that connection, counts it (`ClientApplication::authRefusedCount()`, `arspand_core_auth_refused()`), logs
+   `refused the user name / password` and tries the next connection only after 30 s (a wrong password is not retried every half second).
+   The login follows the handshake at once (an entry without a header sends it as the very first bytes). `ClientConfig::authUsername`
+   empty = no login step (only for a server that does not ask for one). At most 255 bytes each; the password is never logged.
+3. **Mux**: only now are Yamux frames exchanged, and the tunnel counts as connected.
+
+The credentials cross the network: use `tls` entries (or a CDN with TLS) when the path is not trusted.
+
+### Handshake
 
 **Servers of the VPN API (the apps).** The handshake is the **`header` of the server entry**: Base64 of the bytes, decoded and
 sent exactly as they are. Nothing is built by the client, so the seller decides method, path, `Host`, line endings and
@@ -39,10 +52,12 @@ extra lines. Two details:
 ```
 MUX / HTTP/1.1                                 HTTP/1.1 101 Switching Protocols
 Host: sv1.server.ir                              upgrade: websocket
-upgrade: websocket                  <--->      Sec-WebSocket-Accept: dGhlIHNhbXBsZSBub25jzQ=
+upgrade: websocket                  <--->      Sec-WebSocket-Accept: <computed from the key, RFC 6455>
 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jzQ==
 Sec-WebSocket-Version: 13
 ```
+
+(`--ws-accept VALUE` makes the tool compare the Accept value; by default it is not checked.)
 
 built from `--host`, `--path`, `--ws-key` and any number of `--header` lines; the response must be `101` with the
 expected `Sec-WebSocket-Accept` (`--ws-accept ""` skips that check). These options do not exist in the apps.
@@ -199,7 +214,7 @@ ArsPandCoreCli --server https://vpn.example.com:2053 --user ali --password secre
 
 Without `--password` the `ARSPAND_PASSWORD` variable is used, else the password is asked for (not echoed): a password given as an
 argument is visible to other users of the machine. `--list` only signs in and shows the account and servers. `--seller NAME` answers a
-`seller_required`. Exit codes: 0 clean stop, 1 cannot listen, 2 usage / bad choice, 3 TLS unavailable, 4 account refused, 5 no connection to the server.
+`seller_required`. Exit codes: 0 clean stop, 1 cannot listen, 2 usage / bad choice, 3 TLS unavailable, 4 account refused, 5 no connection to the server, 6 user name / password longer than 255 bytes. The tunnels log in to ArsPandServer with the same user name and password.
 
 The HTTPS certificate of `--server` is verified against the system roots (Windows: exported from the "ROOT" store of Windows; macOS and Linux:
 the usual bundle files); `--ca FILE` uses a private CA instead, `--insecure` turns the check off (tests only). The tunnel certificate of TLS entries
@@ -228,7 +243,7 @@ server entry decides them.
 | `--sni NAME` | `--host` | TLS server name |
 | `--tunnels N` | 1 | number of mux tunnels, 1-64 |
 | `--keepalive SEC` | 30 | mux ping interval, 0 = off |
-| `--handshake-timeout SEC` | 10 | time allowed for connect + handshake |
+| `--handshake-timeout SEC` | 10 | time allowed for connect + handshake + login |
 | `--max-streams N` | 32768 | concurrent streams per tunnel (keep <= the server's) |
 | `--udp` | off (the server entry may switch it on) | carry UDP too: UDP-over-TCP (SOCKS5 command 0x05, hev `udp: 'tcp'`) on a separate tunnel |
 | `--udp-idle SEC` | 60 | close the UDP tunnel after SEC without datagrams, 0 = never |
@@ -250,7 +265,8 @@ One class or function per file. Classes and enums are `PascalCase`, functions an
 |---|---|
 | `main.cpp`, `ClientApplication` | start-up, event loop, listener |
 | `TunnelPool` (+ `TunnelSlot`) | the tunnels: reconnect (tick-driven), round-robin stream assignment |
-| `ClientTunnel` | one tunnel connection: handshake, then Yamux |
+| `ClientTunnel` | one tunnel connection: handshake, login, then Yamux |
+| `TunnelAuthentication` | the messages of the login (RFC 1929) |
 | `WebSocketClientHandshake` | builds the request, validates the 101 response |
 | `LocalSocksConnection` | one SOCKS5 client: greeting, then relay through a stream with back-pressure |
 | `Socks5GreetingParser`, `Socks5Reply` | SOCKS5 pieces needed on the client |

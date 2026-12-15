@@ -69,6 +69,11 @@ public:
     // without data, then save URL, user name, password (secure storage) and dataJson() when the result is Ok.
     AuthResult sync();
 
+    // The account the client signs in with (what setCredentials / the constructor set): the tunnels send the same user name and
+    // password to ArsPandServer (ClientConfig::authUsername / authPassword).
+    std::string username() const;
+    std::string password() const;
+
     // ---- the data of the latest answers
     VpnData data() const;               // a copy: account, settings, configs, notices, etag
     std::string dataJson() const;       // the same as text (the shape of the server's "data" object): for the UI layer and for saving

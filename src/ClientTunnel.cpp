@@ -20,14 +20,14 @@ ClientTunnel::ClientTunnel(TunnelPool& pool, const ClientConfig& config, const W
 
 void ClientTunnel::handleOnConnected()
 {
-    // The handshake request must be the first thing on the wire, so the mux layer (keep-alive
-    // pings) is not started here. MultiplexedTunnel::handleOnConnected() is called from
-    // completeHandshake().
+    // The handshake request must be the first thing on the wire, and the login comes before the mux frames, so the mux layer
+    // (keep-alive pings) is not started here. MultiplexedTunnel::handleOnConnected() is called from establish().
     // With TLS this is called after the TLS handshake, so a timeout from here on means the server (or a
     // middlebox) does not answer the websocket-style handshake request, not that TLS was blocked.
     NR_LOG(LOG_INFO, "[client] connected to %s:%u%s%s, sending the handshake request", m_config.cdnAddress.c_str(), m_config.cdnPort,
            isTLS() ? ", TLS handshake done: " : "", isTLS() ? tlsVersion() : "");
-    if (!m_handshake.required()) {              // an empty header from the VPN API: the mux protocol starts at once
+    if (!m_handshake.required()) {              // an empty header from the VPN API: no handshake, the login comes first
+        setIdleTimeout(m_config.handshakeTimeoutSeconds);
         completeHandshake(0);
         return;
     }
@@ -50,6 +50,10 @@ void ClientTunnel::handleOnData(const uint8_t* data, size_t length)
 
     case State::AwaitingResponse:
         processHandshake(data, length);
+        break;
+
+    case State::AwaitingAuth:
+        processAuthentication(data, length);
         break;
 
     case State::Connecting:
@@ -82,15 +86,71 @@ void ClientTunnel::processHandshake(const uint8_t* data, size_t length)
 
 void ClientTunnel::completeHandshake(size_t consumed)
 {
+    // bytes that arrived in the same read as the response (the answer to the login, in practice nothing yet)
+    std::string pending = m_handshakeBuffer.substr(consumed);
+    std::string().swap(m_handshakeBuffer);
+    beginAuthentication(std::move(pending));
+}
+
+// The user name and password go out right behind the handshake answer; the timer of the handshake keeps running until the
+// server answered them as well.
+void ClientTunnel::beginAuthentication(std::string pending)
+{
+    if (m_config.authUsername.empty()) {        // no account: the server is not asked
+        establish(std::move(pending));
+        return;
+    }
+
+    std::string request;
+    if (!TunnelAuthentication::makeRequest(m_config.authUsername, m_config.authPassword, request)) {
+        NR_LOG(LOG_ERROR, "[client] the user name must be 1..255 bytes and the password at most 255 bytes");
+        m_state = State::Failed;
+        close(true);
+        return;
+    }
+    if (!send(request.data(), request.size())) {
+        close(true);
+        return;
+    }
+
+    m_state = State::AwaitingAuth;
+    m_authBuffer = std::move(pending);
+    processAuthentication(nullptr, 0);
+}
+
+void ClientTunnel::processAuthentication(const uint8_t* data, size_t length)
+{
+    m_authBuffer.append(reinterpret_cast<const char*>(data), length);
+
+    switch (TunnelAuthentication::parseResponse(m_authBuffer)) {
+    case TunnelAuthentication::Response::Incomplete:
+        break;
+
+    case TunnelAuthentication::Response::Accepted: {
+        std::string pending = m_authBuffer.substr(TunnelAuthentication::ResponseSize);
+        std::string().swap(m_authBuffer);
+        establish(std::move(pending));
+        break;
+    }
+
+    case TunnelAuthentication::Response::Refused:
+        NR_LOG(LOG_WARN, "[client] %s:%u refused the user name / password", m_config.cdnAddress.c_str(), m_config.cdnPort);
+        m_state = State::Failed;
+        std::string().swap(m_authBuffer);
+        m_pool.onAuthRefused(*this);
+        close(true);
+        break;
+    }
+}
+
+void ClientTunnel::establish(std::string pending)
+{
     m_state = State::Established;
     setIdleTimeout(0);
 
-    // mux bytes that arrived in the same read as the response
-    std::string pending = m_handshakeBuffer.substr(consumed);
-    std::string().swap(m_handshakeBuffer);
-
     MultiplexedTunnel::handleOnConnected();     // starts keep-alive, calls onConnected()
 
+    // mux bytes that arrived in the same read as the answer to the login
     if (!pending.empty() && getStatus() == Connected)
         MultiplexedTunnel::handleOnData(reinterpret_cast<const uint8_t*>(pending.data()), pending.size());
 }
@@ -112,6 +172,7 @@ void ClientTunnel::onClose()
 {
     const char* stateName = m_state == State::Connecting ? "connecting"
                           : m_state == State::AwaitingResponse ? "waiting for the handshake response"
+                          : m_state == State::AwaitingAuth ? "waiting for the answer to the login"
                           : m_state == State::Established ? "established" : "failed";
     NR_LOG(LOG_INFO, "[client] tunnel connection closed while %s (error %d: %s)",
            stateName, getErrorCode(), getErrorCode() ? std::strerror(getErrorCode()) : "none");

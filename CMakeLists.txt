@@ -72,6 +72,7 @@ set(ARSPAND_LIBRARY_SOURCES
     src/JsonValue.cpp
     src/AuthResult.cpp
     src/buildEndpointUrl.cpp
+    src/TunnelAuthentication.cpp
     src/VpnData.cpp
     src/VpnConfigAdapter.cpp
     src/DnsClient.cpp

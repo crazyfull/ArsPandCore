@@ -145,6 +145,10 @@ CommandLineOutcome ClientCommandLine::parse(int argc, char** argv, ClientConfig&
         printUsage(argv[0]);
         return CommandLineOutcome::Invalid;
     }
+    if (options.user.size() > 255 || options.password.size() > 255) {
+        std::fprintf(stderr, "--user and --password: at most 255 bytes each\n");
+        return CommandLineOutcome::Invalid;
+    }
     if (!options.manual && options.user.empty()) {
         std::fprintf(stderr, "--user is required with --server\n");
         return CommandLineOutcome::Invalid;
@@ -188,6 +192,7 @@ void ClientCommandLine::printUsage(const char* program)
         "  -h, --help                this text\n"
         "\n"
         "manual mode (no account; for tests and servers): everything the server entry would give is set by hand\n"
+        "  --user NAME  --password P the login the tunnels send to ArsPandServer (none = no login step)\n"
         "  --cdn IP:PORT             address the tunnels connect to (needs the options below instead of an account)\n"
         "  --host NAME  --path PATH  Host header and path of the upgrade request (default %s, %s)\n"
         "  --ws-key KEY              Sec-WebSocket-Key (default %s)\n"
