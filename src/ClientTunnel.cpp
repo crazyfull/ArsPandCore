@@ -122,12 +122,13 @@ void ClientTunnel::processAuthentication(const uint8_t* data, size_t length)
 {
     m_authBuffer.append(reinterpret_cast<const char*>(data), length);
 
-    switch (TunnelAuthentication::parseResponse(m_authBuffer)) {
+    size_t consumed = 0;
+    switch (TunnelAuthentication::parseResponse(m_authBuffer, consumed)) {
     case TunnelAuthentication::Response::Incomplete:
         break;
 
     case TunnelAuthentication::Response::Accepted: {
-        std::string pending = m_authBuffer.substr(TunnelAuthentication::ResponseSize);
+        std::string pending = m_authBuffer.substr(consumed);
         std::string().swap(m_authBuffer);
         establish(std::move(pending));
         break;

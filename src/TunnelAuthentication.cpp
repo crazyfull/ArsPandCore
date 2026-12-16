@@ -1,5 +1,7 @@
 #include "TunnelAuthentication.h"
 
+#include "LetterPacket.h"
+
 namespace TunnelAuthentication {
 
 bool makeRequest(const std::string& username, const std::string& password, std::string& request)
@@ -7,20 +9,28 @@ bool makeRequest(const std::string& username, const std::string& password, std::
     if (username.empty() || username.size() > MaxFieldLength || password.size() > MaxFieldLength)
         return false;
 
-    request.clear();
-    request += '\x01';
-    request += static_cast<char>(username.size());
-    request += username;
-    request += static_cast<char>(password.size());
-    request += password;
+    std::string content;
+    content += static_cast<char>(username.size());
+    content += username;
+    content += static_cast<char>(password.size());
+    content += password;
+
+    request = LetterPacket::encodeRandom(content, 0, 96);
     return true;
 }
 
-Response parseResponse(const std::string& received)
+Response parseResponse(const std::string& received, size_t& consumed)
 {
-    if (received.size() < ResponseSize)
+    std::string content;
+    switch (LetterPacket::parseAt(received, 0, consumed, content)) {
+    case LetterPacket::Parse::Incomplete:
         return Response::Incomplete;
-    return received[0] == '\x01' && received[1] == '\x00' ? Response::Accepted : Response::Refused;
+    case LetterPacket::Parse::Complete:
+        return !content.empty() && content[0] == '\0' ? Response::Accepted : Response::Refused;
+    case LetterPacket::Parse::Invalid:
+        break;
+    }
+    return Response::Refused;
 }
 
 } // namespace TunnelAuthentication

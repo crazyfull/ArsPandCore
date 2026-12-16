@@ -180,7 +180,7 @@ tunnel needs is taken from that entry and from the settings of the same data:
 
 **The login.** After the handshake and before any mux frame every tunnel connection sends the **user name and password of the account the
 sync used** (`arspand_auth_create` / `set_credentials`; the core copies them when it is created, so a changed password needs a new core)
-and waits for ArsPandServer's answer (RFC 1929 messages, see the README "Tunnel protocol"). A tunnel counts as connected
+and waits for ArsPandServer's answer (letter packets of capital letters A..Z, a different size every time; see the README "Tunnel protocol"). A tunnel counts as connected
 (`arspand_core_connected_tunnels`) only after the server accepted the login. If it refuses (`arspand_core_auth_refused` grows, a warning
 `refused the user name / password` is logged), the connection is closed and the next try of that tunnel waits 30 s.
 
