@@ -17,6 +17,9 @@ import sys
 import tempfile
 import threading
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import letterpacket as lp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 received = []
@@ -29,7 +32,9 @@ lock = threading.Lock()
 
 tunnel_requests = []     # first line of the handshake of every tunnel connection
 tunnel_logins = []       # (user, password, accepted) of every login on a tunnel connection
-login_problems = []      # bytes on a tunnel connection where the login was expected
+login_problems = []      # login packets that are not well formed
+login_sizes = []         # size of every login packet
+login_packets = []       # every login packet
 tunnel_open = [0, 0]     # open now, most open at once
 TUNNEL_PORT = [0]
 DNS_PORT = [0]
@@ -168,9 +173,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Tunnel(threading.Thread):
-    """A fake ArsPandServer: reads the handshake (when the first byte is not the login's 0x01), answers 101, reads the login
-    (RFC 1929: 0x01 ULEN UNAME PLEN PASSWD), accepts the password "secret" with 0x01 0x00 and refuses everything else with
-    0x01 0x01 and a close; then it keeps the connection open and reads the mux frames."""
+    """A fake ArsPandServer: whatever arrives first is the handshake (answered with a 101 at once) unless it is a login packet
+    already (no handshake). The login is the first valid letter packet (tests/letterpacket.py); the password "secret" is
+    accepted with an answer packet 00, everything else is refused with an answer packet 01 and a close. After an accepted login the connection
+    stays open and the mux frames are read."""
     def __init__(self, connection):
         super().__init__(daemon=True)
         self.connection = connection
@@ -181,37 +187,47 @@ class Tunnel(threading.Thread):
             tunnel_open[1] = max(tunnel_open[1], tunnel_open[0])
         try:
             data = b""
-            while data[:1] != b"\x01" and b"\r\n\r\n" not in data:        # no handshake: the login is the first thing
+            while True:
                 chunk = self.connection.recv(4096)
                 if not chunk:
                     return
                 data += chunk
-            if data[:1] != b"\x01":
-                end = data.index(b"\r\n\r\n") + 4
-                tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
+                state = lp.parse_at(data, 0)
+                if state[0] != "incomplete":
+                    break
+            if state[0] == "invalid":
+                with lock:
+                    tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
                 self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n")
-                data = data[end:]
             else:
                 with lock:
                     tunnel_requests.append("(no handshake)")
-            # the login
+            # the login: the first valid packet in what arrives
             while True:
-                if len(data) >= 2 and len(data) >= 3 + data[1] and len(data) >= 3 + data[1] + data[2 + data[1]]:
+                found = lp.scan(data)
+                if found[0] == "found":
                     break
+                if len(data) > 16384:
+                    return
                 chunk = self.connection.recv(4096)
                 if not chunk:
                     return
                 data += chunk
-            ulen = data[1]
-            user = data[2:2 + ulen]
-            plen = data[2 + ulen]
-            password = data[3 + ulen:3 + ulen + plen]
-            if data[0] != 1 or ulen == 0:
-                login_problems.append(data[:20])
+            _, start, consumed, content = found
+            packet = data[start:start + consumed]
+            ulen = content[0] if content else 0
+            user = content[1:1 + ulen]
+            plen = content[1 + ulen] if len(content) > 1 + ulen else 0
+            password = content[2 + ulen:2 + ulen + plen]
+            with lock:
+                if ulen == 0 or len(content) != 2 + ulen + plen or not packet.isalpha() or not packet.isupper():
+                    login_problems.append(packet[:40])
+                login_sizes.append(len(packet))
+                login_packets.append(packet)
             accepted = password == b"secret"
             with lock:
                 tunnel_logins.append((user.decode(), password.decode(), accepted))
-            self.connection.sendall(b"\x01\x00" if accepted else b"\x01\x01")
+            self.connection.sendall(lp.response(accepted))
             if not accepted:
                 return
             while self.connection.recv(4096):
@@ -400,6 +416,12 @@ def main():
             problems.append("tunnel logins: %r" % sorted(users))
         if any(accepted != (password == "secret") for _, password, accepted in tunnel_logins) or login_problems:
             problems.append("login bytes: %r %r" % (tunnel_logins, login_problems))
+        # the login packets differ in size and in content every time, even for the same account
+        if len(login_packets) >= 6:
+            if len(set(login_packets)) != len(login_packets):
+                problems.append("two login packets were equal")
+            if len(set(login_sizes)) < 4:
+                problems.append("login packet sizes hardly vary: %r" % sorted(set(login_sizes)))
         print("tunnel logins: %d (%d refused)" % (len(tunnel_logins), sum(1 for _, _, ok in tunnel_logins if not ok)))
         if tunnel_open[1] < 3:
             problems.append("never more than %d tunnels at once (max is 3)" % tunnel_open[1])

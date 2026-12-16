@@ -6,6 +6,8 @@
 #include "AuthResult.h"
 #include "JsonValue.h"
 #include "DnsClient.h"
+#include "LetterPacket.h"
+#include "TunnelAuthentication.h"
 #include "ServerAddressBook.h"
 #include "VpnConfigAdapter.h"
 #include "VpnData.h"
@@ -893,6 +895,53 @@ static void dnsTests()
     CHECK(unknown.next() == "nothing.example");                  // the DNS server does not know it: the system resolver gets the name
 }
 
+static void letterPacketTests()
+{
+    // the same packet as tests/letterpacket.py (an independent implementation) and ArsPandServer produce
+    const std::string content("\x05" "alice" "\x06" "secret", 13);
+    const std::string golden = "HAQIZAIVKJRPRNCOIJZKMGKVFOYMRFJQRGKZGKULDMRFEENQXNP";
+    CHECK(LetterPacket::encode(content, 123456, {3, 1, 4, 1, 5, 9, 2, 6, 5, 3}) == golden);
+
+    size_t consumed = 0;
+    std::string out;
+    CHECK(LetterPacket::parseAt(golden, 0, consumed, out) == LetterPacket::Parse::Complete && out == content && consumed == golden.size());
+    for (size_t n = 1; n < golden.size(); n++)
+        CHECK(LetterPacket::parseAt(golden.substr(0, n), 0, consumed, out) == LetterPacket::Parse::Incomplete);
+
+    std::string damaged = golden;
+    damaged[20] = damaged[20] == 'A' ? 'B' : 'A';
+    CHECK(LetterPacket::parseAt(damaged, 0, consumed, out) == LetterPacket::Parse::Invalid);
+    CHECK(LetterPacket::parseAt("SSH / HTTP/1.1\r\n", 0, consumed, out) == LetterPacket::Parse::Invalid);
+
+    // found behind a handshake of any shape
+    const std::string behind = "GET / HTTP/1.1\r\n\r\nHost: a\r\n\r\nABCDEFG" + golden + "tail";
+    size_t start = 0;
+    CHECK(LetterPacket::scan(behind, start, consumed, out) == LetterPacket::Scan::Found && out == content && behind.compare(start, consumed, golden) == 0);
+
+    // every login and every answer differs in size and in letters
+    std::set<std::string> logins;
+    std::set<size_t> sizes;
+    for (int i = 0; i < 50; i++) {
+        std::string request;
+        CHECK(TunnelAuthentication::makeRequest("alice", "secret", request));
+        CHECK(!request.empty() && request.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos);
+        logins.insert(request);
+        sizes.insert(request.size());
+        CHECK(LetterPacket::parseAt(request, 0, consumed, out) == LetterPacket::Parse::Complete && out == content);
+    }
+    CHECK(logins.size() == 50 && sizes.size() > 20);
+    std::string request;
+    CHECK(!TunnelAuthentication::makeRequest("", "x", request) && !TunnelAuthentication::makeRequest(std::string(256, 'u'), "x", request));
+
+    // the answer packets
+    const std::string accepted = LetterPacket::encodeRandom(std::string(1, '\0'), 0, 24);
+    const std::string refused = LetterPacket::encodeRandom(std::string(1, '\x01'), 0, 24);
+    CHECK(TunnelAuthentication::parseResponse(accepted, consumed) == TunnelAuthentication::Response::Accepted && consumed == accepted.size());
+    CHECK(TunnelAuthentication::parseResponse(refused, consumed) == TunnelAuthentication::Response::Refused);
+    CHECK(TunnelAuthentication::parseResponse(accepted.substr(0, accepted.size() - 1), consumed) == TunnelAuthentication::Response::Incomplete);
+    CHECK(TunnelAuthentication::parseResponse("HTTP/1.1 404 Not Found\r\n", consumed) == TunnelAuthentication::Response::Refused);
+}
+
 int main(int argc, char** argv)
 {
     if (argc >= 5 && std::strcmp(argv[1], "--https") == 0) {
@@ -912,6 +961,7 @@ int main(int argc, char** argv)
         handshakeMarkerTests();
         dnsPacketTests();
         rawDataTests();
+        letterPacketTests();
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
