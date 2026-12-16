@@ -25,8 +25,8 @@ A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServ
 1. **Handshake**: right after TCP (and TLS, if used) the client sends the handshake and waits for the `HTTP/1.1 101` response.
    The header is sent as it is and may be **any bytes** (text with or without line ends, binary, blank lines inside);
    ArsPandServer does not parse it and accepts every handshake.
-2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync) as a **letter packet**
-   (capital letters A..Z only, a different size and different letters every time, `src/LetterPacket.h`; content `ULEN UNAME PLEN PASSWD`) and waits for the answer
+2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync) as an **auth packet**
+   (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD`) and waits for the answer
    packet (content `00` = accepted). Any other answer (content `01`) means the server refused the account:
    the client closes that connection, counts it (`ClientApplication::authRefusedCount()`, `arspand_core_auth_refused()`), logs
    `refused the user name / password` and tries the next connection only after 30 s (a wrong password is not retried every half second).
@@ -268,7 +268,7 @@ One class or function per file. Classes and enums are `PascalCase`, functions an
 | `main.cpp`, `ClientApplication` | start-up, event loop, listener |
 | `TunnelPool` (+ `TunnelSlot`) | the tunnels: reconnect (tick-driven), round-robin stream assignment |
 | `ClientTunnel` | one tunnel connection: handshake, login, then Yamux |
-| `TunnelAuthentication` | the login: a letter packet with the user name and password, and its answer |
+| `TunnelAuthentication` | the login: an auth packet with the user name and password, and its answer |
 | `WebSocketClientHandshake` | builds the request, validates the 101 response |
 | `LocalSocksConnection` | one SOCKS5 client: greeting, then relay through a stream with back-pressure |
 | `Socks5GreetingParser`, `Socks5Reply` | SOCKS5 pieces needed on the client |

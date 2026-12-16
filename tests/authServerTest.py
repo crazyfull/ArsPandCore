@@ -19,7 +19,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import letterpacket as lp
+import authpacket as lp
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 received = []
@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Tunnel(threading.Thread):
     """A fake ArsPandServer: whatever arrives first is the handshake (answered with a 101 at once) unless it is a login packet
-    already (no handshake). The login is the first valid letter packet (tests/letterpacket.py); the password "secret" is
+    already (no handshake). The login is the first valid auth packet (tests/authpacket.py); the password "secret" is
     accepted with an answer packet 00, everything else is refused with an answer packet 01 and a close. After an accepted login the connection
     stays open and the mux frames are read."""
     def __init__(self, connection):
@@ -220,7 +220,7 @@ class Tunnel(threading.Thread):
             plen = content[1 + ulen] if len(content) > 1 + ulen else 0
             password = content[2 + ulen:2 + ulen + plen]
             with lock:
-                if ulen == 0 or len(content) != 2 + ulen + plen or not packet.isalpha() or not packet.isupper():
+                if ulen == 0 or len(content) != 2 + ulen + plen or 255 in packet:
                     login_problems.append(packet[:40])
                 login_sizes.append(len(packet))
                 login_packets.append(packet)

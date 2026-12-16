@@ -8,8 +8,7 @@
 // after the handshake (when there is one) and before the first mux frame the client sends the user name and password of the
 // VPN account; the tunnel is used only when the server accepts them.
 //
-// Both messages are letter packets (LetterPacket.h): capital letters A..Z only, a different size and different letters every
-// time. Their content is
+// Both messages are auth packets (AuthPacket.h): bytes in 0..254, a different size and different bytes every time. Their content is
 //
 //   client -> server   ULEN | UNAME (1..255 bytes) | PLEN | PASSWD (0..255 bytes)
 //   server -> client   STATUS (1 byte)           0 = accepted, anything else = refused (the connection is closed)

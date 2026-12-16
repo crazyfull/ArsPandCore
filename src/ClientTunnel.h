@@ -15,7 +15,7 @@ class TunnelPool;
 //
 // After the TCP connection (and TLS, if enabled) is up:
 //   1. the handshake request (the header of the server entry) is sent as the very first bytes; the answer must be a 101
-//   2. the user name and password of the VPN account are sent (TunnelAuthentication.h); sent as a letter packet; an answer packet with content 00 accepts them
+//   2. the user name and password of the VPN account are sent (TunnelAuthentication.h); sent as an auth packet (bytes 0..254, different every time); an answer packet with content 00 accepts them
 //   3. only now mux frames are sent and interpreted, and the tunnel is reported ready to its TunnelPool.
 // A refused login closes the connection and tells the pool (it waits longer before it tries again).
 class ClientTunnel : public netrector::MultiplexedTunnel {

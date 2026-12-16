@@ -1,6 +1,6 @@
 #include "TunnelAuthentication.h"
 
-#include "LetterPacket.h"
+#include "AuthPacket.h"
 
 namespace TunnelAuthentication {
 
@@ -15,19 +15,19 @@ bool makeRequest(const std::string& username, const std::string& password, std::
     content += static_cast<char>(password.size());
     content += password;
 
-    request = LetterPacket::encodeRandom(content, 0, 96);
+    request = AuthPacket::encodeRandom(content, 0, 96);
     return true;
 }
 
 Response parseResponse(const std::string& received, size_t& consumed)
 {
     std::string content;
-    switch (LetterPacket::parseAt(received, 0, consumed, content)) {
-    case LetterPacket::Parse::Incomplete:
+    switch (AuthPacket::parseAt(received, 0, consumed, content)) {
+    case AuthPacket::Parse::Incomplete:
         return Response::Incomplete;
-    case LetterPacket::Parse::Complete:
+    case AuthPacket::Parse::Complete:
         return !content.empty() && content[0] == '\0' ? Response::Accepted : Response::Refused;
-    case LetterPacket::Parse::Invalid:
+    case AuthPacket::Parse::Invalid:
         break;
     }
     return Response::Refused;

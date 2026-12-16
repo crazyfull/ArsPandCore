@@ -1,16 +1,18 @@
-#include "LetterPacket.h"
+#include "AuthPacket.h"
 
 #include <random>
 
-namespace LetterPacket {
+namespace AuthPacket {
 
 namespace {
 
-constexpr uint32_t Base = 26;
-constexpr uint32_t CheckModulus = 308915776;        // 26^6
-constexpr size_t MinPrefix = SaltLetters + LengthDigits;
+constexpr uint32_t Base = 255;
+constexpr uint32_t LengthCheckModulus = Base * Base;                // 255^2
+constexpr uint32_t CheckModulus = LengthCheckModulus * LengthCheckModulus;   // 255^4 = 4228250625, fits 32 bits
 
-bool isLetter(char c) { return c >= 'A' && c <= 'Z'; }
+// a digit is any byte but 255
+bool isDigit(char c) { return static_cast<unsigned char>(c) != 255; }
+uint32_t digitOf(char c) { return static_cast<unsigned char>(c); }
 
 // key stream of a packet: xorshift32 started from the salt
 class KeyStream {
@@ -32,15 +34,16 @@ private:
 uint32_t saltValue(const uint8_t* digits)
 {
     uint32_t value = 0;
-    for (size_t i = 0; i < SaltLetters; i++)
+    for (size_t i = 0; i < SaltDigits; i++)
         value = value * Base + digits[i];
     return value;
 }
 
-uint32_t checksum(const uint8_t* saltDigits, const std::vector<uint8_t>& plain, size_t count)
+// FNV-1a (32 bit) over the salt digits and the first |count| digits of |plain|
+uint32_t hashOf(const uint8_t* saltDigits, const uint8_t* plain, size_t count)
 {
     uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < SaltLetters; i++) {
+    for (size_t i = 0; i < SaltDigits; i++) {
         hash ^= saltDigits[i];
         hash *= 16777619u;
     }
@@ -48,48 +51,56 @@ uint32_t checksum(const uint8_t* saltDigits, const std::vector<uint8_t>& plain, 
         hash ^= plain[i];
         hash *= 16777619u;
     }
-    return hash % CheckModulus;
+    return hash;
 }
 
-// Decodes the packet that starts at |offset| and has |run| letters in a row from there (|runReachesEnd|: the run stops at the end
-// of the buffer, so more letters may follow later).
+uint32_t lengthCheck(const uint8_t* saltDigits, const uint8_t* lengthDigits) { return hashOf(saltDigits, lengthDigits, LengthDigits) % LengthCheckModulus; }
+
+// Decodes the packet that starts at |offset| and has |run| digits (bytes that are not 255) in a row from there. |runReachesEnd|:
+// the run stops at the end of the buffer, so more bytes may follow later.
 Parse parseRun(std::string_view buffer, size_t offset, size_t run, bool runReachesEnd, size_t& consumed, std::string& content)
 {
-    if (run < MinPrefix)
+    if (run < PrefixDigits)
         return runReachesEnd ? Parse::Incomplete : Parse::Invalid;
 
-    uint8_t salt[SaltLetters];
-    for (size_t i = 0; i < SaltLetters; i++)
-        salt[i] = static_cast<uint8_t>(buffer[offset + i] - 'A');
-    KeyStream key(saltValue(salt));
+    uint8_t salt[SaltDigits];
+    for (size_t i = 0; i < SaltDigits; i++)
+        salt[i] = static_cast<uint8_t>(digitOf(buffer[offset + i]));
+
+    // the prefix: LEN3 | LCHECK, decoded with its own key stream
+    uint8_t prefix[LengthDigits + LengthCheckDigits];
+    KeyStream prefixKey(saltValue(salt));
+    for (size_t i = 0; i < sizeof(prefix); i++)
+        prefix[i] = static_cast<uint8_t>((digitOf(buffer[offset + SaltDigits + i]) + Base - prefixKey.next()) % Base);
 
     uint32_t payloadDigits = 0;
-    for (size_t i = 0; i < LengthDigits; i++) {
-        const uint32_t digit = (static_cast<uint32_t>(buffer[offset + SaltLetters + i] - 'A') + Base - key.next()) % Base;
-        payloadDigits = payloadDigits * Base + digit;
-    }
-    if (payloadDigits < 2 || payloadDigits > MaxPayloadDigits)
+    for (size_t i = 0; i < LengthDigits; i++)
+        payloadDigits = payloadDigits * Base + prefix[i];
+    uint32_t declaredCheck = 0;
+    for (size_t i = LengthDigits; i < sizeof(prefix); i++)
+        declaredCheck = declaredCheck * Base + prefix[i];
+    if (payloadDigits < 2 || payloadDigits > MaxPayloadDigits || declaredCheck != lengthCheck(salt, prefix))
         return Parse::Invalid;
 
-    const size_t total = SaltLetters + LengthDigits + payloadDigits + CheckDigits;
+    const size_t total = PrefixDigits + payloadDigits + CheckDigits;
     if (run < total)
         return runReachesEnd ? Parse::Incomplete : Parse::Invalid;
 
-    // plain digits: LEN3 | P | CHECK (the length digits are decoded a second time with a fresh key stream: simpler than keeping them)
-    KeyStream body(saltValue(salt));
-    std::vector<uint8_t> plain(total - SaltLetters);
+    // plain digits: LEN3 | LCHECK | P | CHECK
+    KeyStream bodyKey(saltValue(salt));
+    std::vector<uint8_t> plain(total - SaltDigits);
     for (size_t i = 0; i < plain.size(); i++)
-        plain[i] = static_cast<uint8_t>((static_cast<uint32_t>(buffer[offset + SaltLetters + i] - 'A') + Base - body.next()) % Base);
+        plain[i] = static_cast<uint8_t>((digitOf(buffer[offset + SaltDigits + i]) + Base - bodyKey.next()) % Base);
 
-    const size_t checked = LengthDigits + payloadDigits;
+    const size_t checked = LengthDigits + LengthCheckDigits + payloadDigits;
     uint32_t expected = 0;
     for (size_t i = 0; i < CheckDigits; i++)
         expected = expected * Base + plain[checked + i];
-    if (expected != checksum(salt, plain, checked))
+    if (expected != hashOf(salt, plain.data(), checked) % CheckModulus)
         return Parse::Invalid;
 
     // P: LEN2 | content digits | padding
-    const uint8_t* payload = plain.data() + LengthDigits;
+    const uint8_t* payload = plain.data() + LengthDigits + LengthCheckDigits;
     const size_t contentBytes = static_cast<size_t>(payload[0]) * Base + payload[1];
     if (contentBytes > MaxContentBytes || 2 + 2 * contentBytes > payloadDigits)
         return Parse::Invalid;
@@ -113,11 +124,11 @@ std::string encode(const std::string& content, uint32_t salt, const std::vector<
 {
     if (content.size() > MaxContentBytes || padding.size() > MaxPaddingDigits)
         return std::string();
-    salt %= Base * Base * Base * Base;
+    salt %= CheckModulus;                       // 255^4 values
 
-    uint8_t saltDigits[SaltLetters];
+    uint8_t saltDigits[SaltDigits];
     uint32_t rest = salt;
-    for (size_t i = SaltLetters; i-- > 0;) {
+    for (size_t i = SaltDigits; i-- > 0;) {
         saltDigits[i] = static_cast<uint8_t>(rest % Base);
         rest /= Base;
     }
@@ -132,14 +143,17 @@ std::string encode(const std::string& content, uint32_t salt, const std::vector<
     for (uint8_t digit : padding)
         payload.push_back(static_cast<uint8_t>(digit % Base));
 
-    std::vector<uint8_t> plain;
     const size_t m = payload.size();
+    std::vector<uint8_t> plain;
     plain.push_back(static_cast<uint8_t>(m / (Base * Base)));
     plain.push_back(static_cast<uint8_t>((m / Base) % Base));
     plain.push_back(static_cast<uint8_t>(m % Base));
+    uint32_t lcheck = lengthCheck(saltDigits, plain.data());
+    plain.push_back(static_cast<uint8_t>(lcheck / Base));
+    plain.push_back(static_cast<uint8_t>(lcheck % Base));
     plain.insert(plain.end(), payload.begin(), payload.end());
 
-    uint32_t check = checksum(saltDigits, plain, plain.size());
+    uint32_t check = hashOf(saltDigits, plain.data(), plain.size()) % CheckModulus;
     uint8_t checkDigits[CheckDigits];
     for (size_t i = CheckDigits; i-- > 0;) {
         checkDigits[i] = static_cast<uint8_t>(check % Base);
@@ -148,12 +162,12 @@ std::string encode(const std::string& content, uint32_t salt, const std::vector<
     plain.insert(plain.end(), checkDigits, checkDigits + CheckDigits);
 
     std::string packet;
-    packet.reserve(SaltLetters + plain.size());
+    packet.reserve(SaltDigits + plain.size());
     for (uint8_t digit : saltDigits)
-        packet += static_cast<char>('A' + digit);
+        packet += static_cast<char>(digit);
     KeyStream key(salt);
     for (uint8_t digit : plain)
-        packet += static_cast<char>('A' + (digit + key.next()) % Base);
+        packet += static_cast<char>((digit + key.next()) % Base);
     return packet;
 }
 
@@ -165,7 +179,7 @@ std::string encodeRandom(const std::string& content, size_t minPadding, size_t m
     if (minPadding > maxPadding)
         minPadding = maxPadding;
 
-    const uint32_t salt = std::uniform_int_distribution<uint32_t>(0, Base * Base * Base * Base - 1)(generator);
+    const uint32_t salt = std::uniform_int_distribution<uint32_t>(0, CheckModulus - 1)(generator);
     std::vector<uint8_t> padding(std::uniform_int_distribution<size_t>(minPadding, maxPadding)(generator));
     std::uniform_int_distribution<int> digit(0, static_cast<int>(Base) - 1);
     for (uint8_t& value : padding)
@@ -178,30 +192,24 @@ Parse parseAt(std::string_view buffer, size_t offset, size_t& consumed, std::str
     if (offset > buffer.size())
         return Parse::Invalid;
     size_t run = 0;
-    while (offset + run < buffer.size() && run < MaxPacketLetters && isLetter(buffer[offset + run]))
+    while (offset + run < buffer.size() && run < MaxPacketBytes && isDigit(buffer[offset + run]))
         run++;
     const bool reachesEnd = offset + run == buffer.size();
-    if (!reachesEnd && run < MaxPacketLetters && !isLetter(buffer[offset + run]) && run < MinPrefix)
-        return Parse::Invalid;
     return parseRun(buffer, offset, run, reachesEnd, consumed, content);
 }
 
 Scan scan(std::string_view buffer, size_t& start, size_t& consumed, std::string& content)
 {
-    // runs[i]: the number of letters in a row from i on
+    // runs[i]: the number of digits in a row from i on
     std::vector<uint32_t> runs(buffer.size() + 1, 0);
     for (size_t i = buffer.size(); i-- > 0;)
-        runs[i] = isLetter(buffer[i]) ? runs[i + 1] + 1 : 0;
+        runs[i] = isDigit(buffer[i]) ? runs[i + 1] + 1 : 0;
 
     bool pending = false;
     for (size_t i = 0; i < buffer.size(); i++) {
         if (runs[i] == 0)
             continue;
         const bool reachesEnd = i + runs[i] == buffer.size();
-        if (runs[i] < MinPrefix) {
-            pending = pending || reachesEnd;
-            continue;
-        }
         switch (parseRun(buffer, i, runs[i], reachesEnd, consumed, content)) {
         case Parse::Complete:
             start = i;
@@ -216,4 +224,4 @@ Scan scan(std::string_view buffer, size_t& start, size_t& consumed, std::string&
     return pending ? Scan::Pending : Scan::None;
 }
 
-} // namespace LetterPacket
+} // namespace AuthPacket
