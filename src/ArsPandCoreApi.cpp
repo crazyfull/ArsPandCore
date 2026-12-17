@@ -382,6 +382,16 @@ unsigned arspand_core_auth_refused(ArsPandCore* core)
     return core ? core->application.authRefusedCount() : 0;
 }
 
+unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core)
+{
+    return core ? core->application.uploadedBytes() : 0;
+}
+
+unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core)
+{
+    return core ? core->application.downloadedBytes() : 0;
+}
+
 int arspand_core_udp_tunnel_up(ArsPandCore* core)
 {
     return core ? core->application.udpTunnelUp() : 0;

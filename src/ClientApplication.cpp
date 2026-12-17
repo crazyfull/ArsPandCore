@@ -151,11 +151,17 @@ int ClientApplication::run(bool handleSignals)
         pool->tick(loop.getCachedNowMs());
         m_connectedTunnels = static_cast<int>(pool->connectedCount());
         m_authRefused = pool->authRefusedCount();
+        m_uploadedBytes = pool->uploadedBytes();
+        m_downloadedBytes = pool->downloadedBytes();
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;
     }
 
     NR_LOG(LOG_INFO, "[client] shutting down");
 
+    m_uploadedBytes = pool->uploadedBytes();        // the last numbers stay readable after the stop
+    m_downloadedBytes = pool->downloadedBytes();
+    NR_LOG(LOG_INFO, "[client] traffic of the applications: uploaded %llu bytes, downloaded %llu bytes", static_cast<unsigned long long>(m_uploadedBytes),
+           static_cast<unsigned long long>(m_downloadedBytes));
     pool->stop();       // no reconnects while the sockets are closed
     m_connectedTunnels = 0;
     m_udpTunnelUp = 0;

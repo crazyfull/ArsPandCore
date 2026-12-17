@@ -821,6 +821,7 @@ static void tunnelTests()
     const std::string options = R"({"listenAddress":"127.0.0.1","listenPort":)" + std::to_string(listenPort) + R"(,"dnsPort":)" + std::to_string(g_dnsPort) + "}";
     ArsPandCore* core = arspand_core_create_named(auth, "Tun", options.c_str());
     CHECK(core != nullptr);
+    CHECK(arspand_core_uploaded_bytes(core) == 0 && arspand_core_downloaded_bytes(core) == 0 && arspand_core_uploaded_bytes(nullptr) == 0 && arspand_core_downloaded_bytes(nullptr) == 0);
     std::atomic<int> code { -1 };
     std::thread runner([&] { code = arspand_core_run(core); });
 
