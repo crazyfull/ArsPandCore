@@ -6,7 +6,7 @@
 #include "AuthResult.h"
 #include "JsonValue.h"
 #include "DnsClient.h"
-#include "LetterPacket.h"
+#include "AuthPacket.h"
 #include "TunnelAuthentication.h"
 #include "ServerAddressBook.h"
 #include "VpnConfigAdapter.h"
@@ -895,47 +895,67 @@ static void dnsTests()
     CHECK(unknown.next() == "nothing.example");                  // the DNS server does not know it: the system resolver gets the name
 }
 
-static void letterPacketTests()
+static std::string fromHex(const char* hex)
 {
-    // the same packet as tests/letterpacket.py (an independent implementation) and ArsPandServer produce
+    std::string out;
+    for (; hex[0] && hex[1]; hex += 2)
+        out += static_cast<char>(std::strtol(std::string(hex, 2).c_str(), nullptr, 16));
+    return out;
+}
+
+static bool noByte255(const std::string& text)
+{
+    return text.find('\xFF') == std::string::npos;
+}
+
+static void authPacketTests()
+{
+    // the same packet as tests/authpacket.py (an independent implementation) and ArsPandServer produce
     const std::string content("\x05" "alice" "\x06" "secret", 13);
-    const std::string golden = "HAQIZAIVKJRPRNCOIJZKMGKVFOYMRFJQRGKZGKULDMRFEENQXNP";
-    CHECK(LetterPacket::encode(content, 123456, {3, 1, 4, 1, 5, 9, 2, 6, 5, 3}) == golden);
+    const std::string golden = fromHex("0001e524258bc8229e6ea366df8df4c09f82df41b0ee756fbb49aaefb2824450534a0e34d2e8c4fea2f646ad8c4c4f3465f199");
+    CHECK(AuthPacket::encode(content, 123456, {3, 1, 4, 1, 5, 9, 2, 6, 5, 3}) == golden);
 
     size_t consumed = 0;
     std::string out;
-    CHECK(LetterPacket::parseAt(golden, 0, consumed, out) == LetterPacket::Parse::Complete && out == content && consumed == golden.size());
+    CHECK(AuthPacket::parseAt(golden, 0, consumed, out) == AuthPacket::Parse::Complete && out == content && consumed == golden.size());
     for (size_t n = 1; n < golden.size(); n++)
-        CHECK(LetterPacket::parseAt(golden.substr(0, n), 0, consumed, out) == LetterPacket::Parse::Incomplete);
+        CHECK(AuthPacket::parseAt(golden.substr(0, n), 0, consumed, out) == AuthPacket::Parse::Incomplete);
 
     std::string damaged = golden;
-    damaged[20] = damaged[20] == 'A' ? 'B' : 'A';
-    CHECK(LetterPacket::parseAt(damaged, 0, consumed, out) == LetterPacket::Parse::Invalid);
-    CHECK(LetterPacket::parseAt("SSH / HTTP/1.1\r\n", 0, consumed, out) == LetterPacket::Parse::Invalid);
+    damaged[20] = static_cast<char>((static_cast<unsigned char>(damaged[20]) + 1) % 255);
+    CHECK(AuthPacket::parseAt(damaged, 0, consumed, out) == AuthPacket::Parse::Invalid);
+    std::string withFF = golden;
+    withFF[30] = '\xFF';
+    CHECK(AuthPacket::parseAt(withFF, 0, consumed, out) == AuthPacket::Parse::Invalid);
+    CHECK(AuthPacket::parseAt("SSH / HTTP/1.1\r\n", 0, consumed, out) == AuthPacket::Parse::Invalid);
+    CHECK(AuthPacket::parseAt(std::string("\x16\x03\x01\x00\xa5\x01\x00\x00\xa1\x03\x03", 11), 0, consumed, out) == AuthPacket::Parse::Invalid);
 
     // found behind a handshake of any shape
-    const std::string behind = "GET / HTTP/1.1\r\n\r\nHost: a\r\n\r\nABCDEFG" + golden + "tail";
+    const std::string behind = "GET / HTTP/1.1\r\n\r\nHost: a\r\n\r\n\xFF" "ABCDEFG" + golden + "tail";
     size_t start = 0;
-    CHECK(LetterPacket::scan(behind, start, consumed, out) == LetterPacket::Scan::Found && out == content && behind.compare(start, consumed, golden) == 0);
+    CHECK(AuthPacket::scan(behind, start, consumed, out) == AuthPacket::Scan::Found && out == content && behind.compare(start, consumed, golden) == 0);
 
-    // every login and every answer differs in size and in letters
+    // every login and every answer differs in size and in bytes
     std::set<std::string> logins;
     std::set<size_t> sizes;
+    std::set<unsigned char> seen;
     for (int i = 0; i < 50; i++) {
         std::string request;
         CHECK(TunnelAuthentication::makeRequest("alice", "secret", request));
-        CHECK(!request.empty() && request.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string::npos);
+        CHECK(!request.empty() && noByte255(request));
         logins.insert(request);
         sizes.insert(request.size());
-        CHECK(LetterPacket::parseAt(request, 0, consumed, out) == LetterPacket::Parse::Complete && out == content);
+        seen.insert(request.begin(), request.end());
+        CHECK(AuthPacket::parseAt(request, 0, consumed, out) == AuthPacket::Parse::Complete && out == content);
     }
     CHECK(logins.size() == 50 && sizes.size() > 20);
+    CHECK(seen.size() > 200);       // the bytes spread over the whole range, not over a few letters
     std::string request;
     CHECK(!TunnelAuthentication::makeRequest("", "x", request) && !TunnelAuthentication::makeRequest(std::string(256, 'u'), "x", request));
 
     // the answer packets
-    const std::string accepted = LetterPacket::encodeRandom(std::string(1, '\0'), 0, 24);
-    const std::string refused = LetterPacket::encodeRandom(std::string(1, '\x01'), 0, 24);
+    const std::string accepted = AuthPacket::encodeRandom(std::string(1, '\0'), 0, 24);
+    const std::string refused = AuthPacket::encodeRandom(std::string(1, '\x01'), 0, 24);
     CHECK(TunnelAuthentication::parseResponse(accepted, consumed) == TunnelAuthentication::Response::Accepted && consumed == accepted.size());
     CHECK(TunnelAuthentication::parseResponse(refused, consumed) == TunnelAuthentication::Response::Refused);
     CHECK(TunnelAuthentication::parseResponse(accepted.substr(0, accepted.size() - 1), consumed) == TunnelAuthentication::Response::Incomplete);
@@ -961,7 +981,7 @@ int main(int argc, char** argv)
         handshakeMarkerTests();
         dnsPacketTests();
         rawDataTests();
-        letterPacketTests();
+        authPacketTests();
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
