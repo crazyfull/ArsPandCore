@@ -96,6 +96,14 @@ public:
     // Thread-safe: how many tunnel connections the server refused because of the user name / password since the start.
     uint32_t authRefusedCount() const { return m_authRefused; }
 
+    // Reactor thread: the traffic of the applications through the tunnels (SOCKS5 connections and UDP flows), counted in the
+    // streams: |noteUploaded| = bytes sent into a stream, |noteDownloaded| = bytes received from one. Same thread reads them
+    // (ClientApplication copies them into atomics after every loop slice).
+    void noteUploaded(size_t bytes) { m_uploadedBytes += bytes; }
+    void noteDownloaded(size_t bytes) { m_downloadedBytes += bytes; }
+    uint64_t uploadedBytes() const { return m_uploadedBytes; }
+    uint64_t downloadedBytes() const { return m_downloadedBytes; }
+
 private:
     void connectUdpTunnel();
     void closeUdpTunnel(const char* reason);
@@ -126,6 +134,8 @@ private:
     uint64_t m_udpNextAttemptMs = 0;
     bool m_udpAuthRefused = false;          // the UDP tunnel was just refused: its retry waits longer
     std::atomic<uint32_t> m_authRefused { 0 };
+    uint64_t m_uploadedBytes = 0;           // reactor thread only
+    uint64_t m_downloadedBytes = 0;
     bool m_screenOff = false;
     uint64_t m_nowMs = 0;
 };

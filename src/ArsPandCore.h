@@ -107,6 +107,8 @@ int arspand_core_run(ArsPandCore* core);
 void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
 int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels that finished the handshake AND the login right now */
 unsigned arspand_core_auth_refused(ArsPandCore* core);      /* tunnel connections ArsPandServer refused because of the user name / password since the start; when it grows: sign in again (arspand_auth_sync), the password may have changed, and create a new core */
+unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);      /* bytes the apps of the phone sent into the tunnels since arspand_core_run started (stream payload, all tunnels and UDP; not handshake / login / mux headers / TLS). Updated after every loop slice (at most about a second old); stays readable after the stop. It counts one connection: a new core starts from 0. */
+unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core);    /* the same for the bytes received from the tunnels */
 int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
 void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);    /* 1: only the server's minTunnels stay (idle extra ones close), shorter UDP idle time; 0: up to maxTunnels */
 void arspand_core_destroy(ArsPandCore* core);       /* after arspand_core_run has returned */

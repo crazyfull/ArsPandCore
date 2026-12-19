@@ -30,6 +30,16 @@ public:
     // grow signs in again (the password may have changed) and recreates the core.
     unsigned authRefusedCount() const { return m_authRefused; }
 
+    // Thread-safe: how many bytes the applications sent into the tunnels / received from them since run() started (the payload
+    // of the streams, i.e. the SOCKS5 requests, replies and data of every connection over all tunnels, UDP included; not the
+    // handshake, the login, the mux headers or TLS). Updated after every loop slice.
+    unsigned long long uploadedBytes() const {
+        return m_uploadedBytes;
+    }
+    unsigned long long downloadedBytes() const {
+        return m_downloadedBytes;
+    }
+
     int connectedTunnelCount() const {
         return m_connectedTunnels;
     }
@@ -54,6 +64,8 @@ private:
     std::atomic<int> m_connectedTunnels { 0 };
     std::atomic<unsigned> m_authRefused { 0 };
     std::atomic<int> m_udpTunnelUp { 0 };
+    std::atomic<unsigned long long> m_uploadedBytes { 0 };
+    std::atomic<unsigned long long> m_downloadedBytes { 0 };
     std::atomic<bool> m_screenOff { false };
     std::mutex m_loopMutex;                     // guards m_loop
     netrector::EventLoop* m_loop = nullptr;     // set while run() is active, used to wake it

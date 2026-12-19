@@ -110,7 +110,8 @@ The numbers are the sections of the API document.
 
 1. The user picks a server (default: the first). `arspand_core_create(auth, id, options)`; `arspand_core_run()` on its **own thread**.
 2. Start hev-socks5-tunnel with the SOCKS5 address of the core (`127.0.0.1:1080` and `::1:1080` by default) and give the VPN layer the DNS server.
-3. The UI shows `arspand_core_connected_tunnels()` (poll once a second).
+3. The UI shows `arspand_core_connected_tunnels()` (poll once a second). For the transferred data poll `arspand_core_uploaded_bytes()` /
+   `arspand_core_downloaded_bytes()` too (section 5.1).
 4. Disconnect: `arspand_core_stop()`, join the thread, `arspand_core_destroy()`, stop hev.
 
 **Notices (7.5)**
@@ -154,6 +155,7 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_core_create(auth, id, options_json)`, `arspand_core_create_named(auth, name, options_json)` | tunnel to the server with this id / name (the first with that name); options below |
 | `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened, 3 = TLS not available, 6 = user name / password longer than 255 bytes |
 | `arspand_core_auth_refused(core)` | how many tunnel connections ArsPandServer refused because of the user name / password. When it grows: `arspand_auth_sync` (the password may have changed; section 4) and create a new core |
+| `arspand_core_uploaded_bytes / arspand_core_downloaded_bytes` | **the traffic of this connection**: bytes the apps of the phone sent into / received from the tunnels since `arspand_core_run` started, summed over all connected tunnels (and UDP). See section 5.1 |
 | `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; **screen off: only `minTunnels` stay and the UDP idle time is shorter; on: up to `maxTunnels`**. Call it from the screen on/off events, also before `arspand_core_run` |
 
 Status values: `ARSPAND_OK 0`, `INVALID_CREDENTIALS 1`, `ACCOUNT_DISABLED 2`, `SELLER_REQUIRED 3`, `TOO_MANY_ATTEMPTS 4`,
@@ -185,6 +187,28 @@ and waits for ArsPandServer's answer (auth packets of bytes 0..254, a different 
 `refused the user name / password` is logged), the connection is closed and the next try of that tunnel waits 30 s.
 
 The app never resolves the host name itself and never replaces it by an IP. `country`, `name` and the rest are for the UI.
+
+### 5.1 Traffic counters (uploaded / downloaded bytes)
+
+```c
+unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);     /* apps -> tunnels */
+unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core);   /* tunnels -> apps */
+```
+
+* **What is counted:** the payload of the mux streams, i.e. everything the apps of the phone push through the local SOCKS5 port: the data
+  of every TCP connection and UDP flow, over **all tunnels together**. Each connection adds 10 bytes up (the SOCKS5 request) and 10 bytes
+  down (its reply). The handshake, the login, the mux frame headers, TLS and the sync API are **not** counted. It is what the user
+  "used", not the bytes on the wire (those are a bit more).
+* **Since when:** since `arspand_core_run` started, i.e. **per connection**. A new core (every Connect) starts from 0. The values stay readable
+  after `arspand_core_stop` until `arspand_core_destroy`, so the app can read the final numbers after the stop. They never decrease while
+  the core runs; a tunnel that reconnects does not reset them.
+* **Freshness:** refreshed by the event loop after every slice (at most about a second old). Poll once a second; it is a cheap atomic read.
+  The functions are thread-safe and return 0 for a NULL core.
+* **Speed:** the app computes it: `(now - before) / seconds` between two polls.
+* **Totals over many connections** (e.g. "this month") are the app's job: add the final numbers of each core to a saved total. Note that the
+  server's own accounting (`profiles[].totalRemaining` in the sync data) is the real quota; these counters are for showing the live session.
+* Tested end to end against ArsPandServer: 3 connections with 300000 bytes each way gave `up = down = 900030` (900000 + 3 x 10).
+  The CLI prints the same numbers at exit: `traffic of the applications: uploaded N bytes, downloaded M bytes`.
 
 ## 6. The data (JSON)
 
@@ -262,7 +286,8 @@ static void onSync(void*, int status, int http, int changed, int cleared, const 
 extern "C" JNIEXPORT jlong JNICALL Java_app_ArsPand_authCreate(JNIEnv* env, jclass, jstring url, jstring user, jstring pass) { /* GetStringUTFChars, arspand_auth_create */ }
 extern "C" JNIEXPORT jstring JNICALL Java_app_ArsPand_authDataJson(JNIEnv* env, jclass, jlong h) {
     char* json = arspand_auth_data_json((ArsPandAuth*)h); jstring s = env->NewStringUTF(json); arspand_free(json); return s; }
-// ... one thin function per C function; the core: coreCreate(auth, id, options), coreRun (blocks), coreStop, coreConnected
+// ... one thin function per C function; the core: coreCreate(auth, id, options), coreRun (blocks), coreStop, coreConnected,
+//     coreUploadedBytes / coreDownloadedBytes (jlong, from arspand_core_uploaded_bytes / arspand_core_downloaded_bytes)
 ```
 
 `NewStringUTF` wants *modified* UTF-8: Persian text is fine, but 4-byte characters (flag emoji, some emoji in notices) are not. Return the

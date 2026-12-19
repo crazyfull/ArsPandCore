@@ -27,6 +27,7 @@ void LocalSocksConnection::onReceiveData(const uint8_t* data, size_t length)
         if (m_streamId != 0) {
             if (m_udp)
                 m_pool->noteUdpActivity();
+            m_pool->noteUploaded(length);
             m_tunnel->sendToStream(m_streamId, data, length);
         }
         break;
@@ -215,6 +216,7 @@ void LocalSocksConnection::openStream(const uint8_t* data, size_t length, bool u
     NR_LOG(LOG_DEBUG, "[client] stream %u opened%s", streamId, udp ? " (UDP)" : "");
 
     // the request (and anything sent behind it) travels through the stream unchanged
+    m_pool->noteUploaded(length);
     tunnel->sendToStream(streamId, data, length);
 }
 
@@ -236,6 +238,7 @@ void LocalSocksConnection::onStreamData(void* argument, uint32_t /*streamId*/, c
     LocalSocksConnection* self = static_cast<LocalSocksConnection*>(argument);
     if (self->m_udp)
         self->m_pool->noteUdpActivity();
+    self->m_pool->noteDownloaded(length);
     self->send(data, length);
 }
 
