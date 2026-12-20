@@ -12,6 +12,7 @@ struct AuthSettings
     std::string password;
     std::string seller;                             // only after a 409 seller_required
     std::string platform;                           // what the app tells the server about itself: "android", "ios", ... (empty: not sent)
+    std::string osVersion;                          // e.g. "Android 14 (API 34)" (empty: not sent)
     std::string appVersion;                         // the version of the app, e.g. "0.1.0" (empty: not sent)
     unsigned intervalSeconds = 0;                   // 0: follow the server (settings.refreshIntervalSeconds, default 1800)
     unsigned retrySeconds = 30;                     // first wait after a failure; then x2, x4, x10 (30 s, 1 min, 2 min, 5 min)

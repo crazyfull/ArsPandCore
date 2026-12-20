@@ -154,6 +154,9 @@ int ClientApplication::run(bool handleSignals)
         m_uploadedBytes = pool->uploadedBytes();
         m_downloadedBytes = pool->downloadedBytes();
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;
+        const uint64_t retryAt = pool->nextDeadlineMs();
+        const uint64_t now = loop.getCachedNowMs();
+        m_nextRetryMs = retryAt == 0 ? -1 : static_cast<int>(retryAt > now ? std::min<uint64_t>(retryAt - now, 600000) : 0);
     }
 
     NR_LOG(LOG_INFO, "[client] shutting down");
@@ -164,6 +167,7 @@ int ClientApplication::run(bool handleSignals)
            static_cast<unsigned long long>(m_downloadedBytes));
     pool->stop();       // no reconnects while the sockets are closed
     m_connectedTunnels = 0;
+    m_nextRetryMs = -1;
     m_udpTunnelUp = 0;
     listener.stop();
     loopbackListener.stop();

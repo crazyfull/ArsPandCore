@@ -143,7 +143,9 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_create / destroy` | the account handle |
 | `arspand_auth_set_callback(fn, ctx)` | `fn(ctx, status, http_status, data_changed, data_cleared, message)` on the timer thread |
 | `arspand_auth_set_credentials / _seller / _server` | change the input; a timer that waits for it tries again |
-| `arspand_auth_set_client_info(platform, version)` | `"android"` / `"ios"` and the app version (e.g. `"0.1.0"`); sent as `platform` and `appVersion` in the body of every request (sync and notices/seen). Call it right after create. Empty = not sent |
+| `arspand_auth_set_client_info(platform, os_version, app_version)` | `"android"` / `"ios"`, `"Android 14 (API 34)"`, `"0.1.0"`; sent as `platform`, `osVersion`, `appVersion` in the body of every request (sync and notices/seen), plus `coreVersion` (added by the core, = `arspand_core_version()`) and a header `User-Agent: ArsPand/<app> (<platform>; <os>) core/<core>`. Call it right after create. Empty = not sent |
+| `arspand_core_version()` | the version of the library (CMake `project(... VERSION)`) |
+| `arspand_core_next_retry_ms(core)` | ms until the next automatic reconnect try (as of the last loop slice, count down yourself); `-1` = none waiting. Back-off: 0.5 s, doubling to 10 s; 30 s after a refused login. For a "next try in N s" line under the Connect button |
 | `arspand_auth_set_interval_seconds(n)` | 0 (default) = follow the server |
 | `arspand_auth_set_ca_file(path)` | PEM bundle; **required on iOS** (section 8.3) |
 | `arspand_auth_set_verify_tls(0)` | tests only |
