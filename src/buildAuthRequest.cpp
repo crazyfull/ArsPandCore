@@ -22,6 +22,10 @@ JsonValue credentials(const AuthSettings& settings)
     JsonValue body = JsonValue::object();
     body.set("username", settings.user);
     body.set("password", settings.password);
+    if (!settings.platform.empty())
+        body.set("platform", settings.platform);
+    if (!settings.appVersion.empty())
+        body.set("appVersion", settings.appVersion);
     return body;
 }
 

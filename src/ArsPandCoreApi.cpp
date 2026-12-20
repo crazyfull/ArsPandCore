@@ -206,6 +206,12 @@ void arspand_auth_set_seller(ArsPandAuth* auth, const char* seller)
         auth->client.setSeller(text(seller));
 }
 
+void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* version)
+{
+    if (auth)
+        auth->client.setClientInfo(text(platform), text(version));
+}
+
 void arspand_auth_set_interval_seconds(ArsPandAuth* auth, unsigned seconds)
 {
     if (auth)

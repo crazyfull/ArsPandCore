@@ -49,6 +49,7 @@ public:
     void setServer(const std::string& server);
     void setCredentials(const std::string& user, const std::string& password);     // also lets a timer that waits for a new password try again
     void setSeller(const std::string& seller);              // after a SellerRequired answer; sent with every later call
+    void setClientInfo(const std::string& platform, const std::string& appVersion);    // who is asking; sent as "platform" and "appVersion" with every call
     void setIntervalSeconds(unsigned seconds);              // 0 (default): follow the server's refreshIntervalSeconds (300..86400, default 1800)
     void setIntervalMinutes(unsigned minutes);              // same, in minutes
     unsigned intervalSeconds() const;                       // the override (0 = follows the server)

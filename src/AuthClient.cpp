@@ -143,6 +143,12 @@ void AuthClient::setSeller(const std::string& seller)
     AUTH_SET_INPUT(settings.seller = seller);
 }
 
+void AuthClient::setClientInfo(const std::string& platform, const std::string& appVersion)
+{
+    // not an input the server judges: it never lets a blocked timer try again
+    AUTH_SET(settings.platform = platform; settings.appVersion = appVersion);
+}
+
 void AuthClient::setIntervalMinutes(unsigned minutes)
 {
     setIntervalSeconds(std::min(minutes, 71582788u) * 60u);       // (the seconds must fit in 32 bits)

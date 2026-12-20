@@ -62,6 +62,7 @@ void arspand_auth_set_callback(ArsPandAuth* auth, ArsPandAuthCallback callback, 
 void arspand_auth_set_server(ArsPandAuth* auth, const char* server);
 void arspand_auth_set_credentials(ArsPandAuth* auth, const char* user, const char* password);   /* also lets a timer that waits for a new password try again */
 void arspand_auth_set_seller(ArsPandAuth* auth, const char* seller);
+void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* version);   /* "android" / "ios" ... and the app version, e.g. "0.1.0"; sent with every request as platform and appVersion (before the first request) */
 void arspand_auth_set_interval_seconds(ArsPandAuth* auth, unsigned seconds);    /* 0 (default): the server's refreshIntervalSeconds */
 void arspand_auth_set_ca_file(ArsPandAuth* auth, const char* pem_file);         /* iOS and Windows have no system CA directory: give a PEM bundle (before the first request) */
 void arspand_auth_set_verify_tls(ArsPandAuth* auth, int verify);                /* default 1; 0 for tests only */

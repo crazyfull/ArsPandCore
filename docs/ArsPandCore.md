@@ -143,6 +143,7 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_create / destroy` | the account handle |
 | `arspand_auth_set_callback(fn, ctx)` | `fn(ctx, status, http_status, data_changed, data_cleared, message)` on the timer thread |
 | `arspand_auth_set_credentials / _seller / _server` | change the input; a timer that waits for it tries again |
+| `arspand_auth_set_client_info(platform, version)` | `"android"` / `"ios"` and the app version (e.g. `"0.1.0"`); sent as `platform` and `appVersion` in the body of every request (sync and notices/seen). Call it right after create. Empty = not sent |
 | `arspand_auth_set_interval_seconds(n)` | 0 (default) = follow the server |
 | `arspand_auth_set_ca_file(path)` | PEM bundle; **required on iOS** (section 8.3) |
 | `arspand_auth_set_verify_tls(0)` | tests only |
