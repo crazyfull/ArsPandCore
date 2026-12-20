@@ -123,6 +123,15 @@ bool readOptions(const char* json, ClientConfig& config, std::string& error)
 
 extern "C" {
 
+const char* arspand_core_version(void)
+{
+#ifdef ARSPAND_CORE_VERSION_STRING
+    return ARSPAND_CORE_VERSION_STRING;
+#else
+    return "unknown";
+#endif
+}
+
 int arspand_api_version(void)
 {
     return ARSPAND_API_VERSION;
@@ -206,10 +215,10 @@ void arspand_auth_set_seller(ArsPandAuth* auth, const char* seller)
         auth->client.setSeller(text(seller));
 }
 
-void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* version)
+void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* os_version, const char* app_version)
 {
     if (auth)
-        auth->client.setClientInfo(text(platform), text(version));
+        auth->client.setClientInfo(text(platform), text(os_version), text(app_version));
 }
 
 void arspand_auth_set_interval_seconds(ArsPandAuth* auth, unsigned seconds)
@@ -391,6 +400,11 @@ unsigned arspand_core_auth_refused(ArsPandCore* core)
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core)
 {
     return core ? core->application.uploadedBytes() : 0;
+}
+
+int arspand_core_next_retry_ms(ArsPandCore* core)
+{
+    return core ? core->application.nextRetryMs() : -1;
 }
 
 unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core)

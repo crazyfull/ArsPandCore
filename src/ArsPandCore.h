@@ -33,6 +33,7 @@ enum {
     ARSPAND_NETWORK_ERROR = 7           /* no connection, timeout, TLS error, not JSON: keep the data, retry later */
 };
 
+const char* arspand_core_version(void);            /* the version of this library, e.g. "1.0.0" (also sent to the API as coreVersion) */
 int arspand_api_version(void);                      /* ARSPAND_API_VERSION of the library: compare with the header you compiled against */
 void arspand_free(void* pointer);                   /* frees what a function returned (NULL is fine) */
 const char* arspand_last_error(void);               /* why the last call of this thread failed; valid until its next call */
@@ -62,7 +63,7 @@ void arspand_auth_set_callback(ArsPandAuth* auth, ArsPandAuthCallback callback, 
 void arspand_auth_set_server(ArsPandAuth* auth, const char* server);
 void arspand_auth_set_credentials(ArsPandAuth* auth, const char* user, const char* password);   /* also lets a timer that waits for a new password try again */
 void arspand_auth_set_seller(ArsPandAuth* auth, const char* seller);
-void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* version);   /* "android" / "ios" ... and the app version, e.g. "0.1.0"; sent with every request as platform and appVersion (before the first request) */
+void arspand_auth_set_client_info(ArsPandAuth* auth, const char* platform, const char* os_version, const char* app_version);   /* who is asking, sent with every request: platform ("android", "ios"), os_version ("Android 14 (API 34)"), app_version ("0.1.0"); the core adds its own coreVersion and a User-Agent. Call it right after create. NULL or empty = not sent */
 void arspand_auth_set_interval_seconds(ArsPandAuth* auth, unsigned seconds);    /* 0 (default): the server's refreshIntervalSeconds */
 void arspand_auth_set_ca_file(ArsPandAuth* auth, const char* pem_file);         /* iOS and Windows have no system CA directory: give a PEM bundle (before the first request) */
 void arspand_auth_set_verify_tls(ArsPandAuth* auth, int verify);                /* default 1; 0 for tests only */
@@ -109,6 +110,7 @@ void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be calle
 int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels that finished the handshake AND the login right now */
 unsigned arspand_core_auth_refused(ArsPandCore* core);      /* tunnel connections ArsPandServer refused because of the user name / password since the start; when it grows: sign in again (arspand_auth_sync), the password may have changed, and create a new core */
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);      /* bytes the apps of the phone sent into the tunnels since arspand_core_run started (stream payload, all tunnels and UDP; not handshake / login / mux headers / TLS). Updated after every loop slice (at most about a second old); stays readable after the stop. It counts one connection: a new core starts from 0. */
+int arspand_core_next_retry_ms(ArsPandCore* core);                      /* milliseconds until the next try to connect a tunnel that is down, as of the last loop slice (at most about a second old; count down yourself between calls). -1: no try is waiting (all tunnels are connected, or a try is running right now). Retries are automatic: 0.5 s after the first failure, doubling up to 10 s (30 s after the server refused the login). Used for "Connecting... next try in N s". */
 unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core);    /* the same for the bytes received from the tunnels */
 int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
 void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);    /* 1: only the server's minTunnels stay (idle extra ones close), shorter UDP idle time; 0: up to maxTunnels */

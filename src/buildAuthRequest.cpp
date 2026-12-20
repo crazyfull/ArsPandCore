@@ -5,11 +5,30 @@
 
 namespace {
 
+const char* coreVersion()
+{
+#ifdef ARSPAND_CORE_VERSION_STRING
+    return ARSPAND_CORE_VERSION_STRING;
+#else
+    return "unknown";
+#endif
+}
+
+// ArsPand/0.1.0 (android; Android 14 (API 34)) core/1.0.0
+std::string userAgent(const AuthSettings& settings)
+{
+    std::string text = "ArsPand/" + (settings.appVersion.empty() ? std::string("unknown") : settings.appVersion);
+    if (!settings.platform.empty() || !settings.osVersion.empty())
+        text += " (" + settings.platform + (settings.platform.empty() || settings.osVersion.empty() ? "" : "; ") + settings.osVersion + ")";
+    return text + " core/" + coreVersion();
+}
+
 void fill(const AuthSettings& settings, const JsonValue& body, rizweb::HTTPFetchRequest& request)
 {
     request.method = "POST";
     request.header("Content-Type", "application/json");
     request.header("Accept", "application/json");
+    request.header("User-Agent", userAgent(settings));
     request.body = body.dump();
     request.timeoutSeconds = settings.timeoutSeconds ? settings.timeoutSeconds : 20;
     request.maxResponseBytes = 4 * 1024 * 1024;
@@ -22,10 +41,14 @@ JsonValue credentials(const AuthSettings& settings)
     JsonValue body = JsonValue::object();
     body.set("username", settings.user);
     body.set("password", settings.password);
+    // who is asking (all optional): the app, the system it runs on and the core inside it
     if (!settings.platform.empty())
         body.set("platform", settings.platform);
+    if (!settings.osVersion.empty())
+        body.set("osVersion", settings.osVersion);
     if (!settings.appVersion.empty())
         body.set("appVersion", settings.appVersion);
+    body.set("coreVersion", coreVersion());
     return body;
 }
 

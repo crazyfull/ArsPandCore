@@ -86,6 +86,7 @@ file(GLOB ARSPAND_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h
 
 add_library(ArsPandCore STATIC ${ARSPAND_LIBRARY_SOURCES} ${ARSPAND_HEADERS})
 add_library(ArsPandCore::ArsPandCore ALIAS ArsPandCore)
+target_compile_definitions(ArsPandCore PRIVATE ARSPAND_CORE_VERSION_STRING="${PROJECT_VERSION}")   # reported by arspand_core_version() and sent to the API
 target_include_directories(ArsPandCore PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
     $<INSTALL_INTERFACE:include/ArsPandCore>)

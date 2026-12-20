@@ -40,6 +40,12 @@ public:
         return m_downloadedBytes;
     }
 
+    // Thread-safe: milliseconds until the next reconnect try of a tunnel that is down, as of the last loop slice; -1 when no
+    // try is waiting (all connected, or a try is running now).
+    int nextRetryMs() const {
+        return m_nextRetryMs;
+    }
+
     int connectedTunnelCount() const {
         return m_connectedTunnels;
     }
@@ -64,6 +70,7 @@ private:
     std::atomic<int> m_connectedTunnels { 0 };
     std::atomic<unsigned> m_authRefused { 0 };
     std::atomic<int> m_udpTunnelUp { 0 };
+    std::atomic<int> m_nextRetryMs { -1 };
     std::atomic<unsigned long long> m_uploadedBytes { 0 };
     std::atomic<unsigned long long> m_downloadedBytes { 0 };
     std::atomic<bool> m_screenOff { false };
