@@ -81,3 +81,28 @@ bool buildSeenRequest(const AuthSettings& settings, const std::vector<long long>
     fill(settings, body, request);
     return true;
 }
+
+bool buildSessionsRequest(const AuthSettings& settings, unsigned limit, long long before, rizweb::HTTPFetchRequest& request, std::string& error)
+{
+    if (!buildEndpointUrl(settings.server, "/api/client/v1/sessions", request.url, error))
+        return false;
+    JsonValue body = credentials(settings);
+    body.set("limit", static_cast<long long>(limit < 1 ? 50 : (limit > 100 ? 100 : limit)));
+    body.set("before", before < 0 ? 0 : before);
+    if (!settings.seller.empty())
+        body.set("seller", settings.seller);
+    fill(settings, body, request);
+    return true;
+}
+
+bool buildPasswordRequest(const AuthSettings& settings, const std::string& newPassword, rizweb::HTTPFetchRequest& request, std::string& error)
+{
+    if (!buildEndpointUrl(settings.server, "/api/client/v1/password", request.url, error))
+        return false;
+    JsonValue body = credentials(settings);
+    body.set("newPassword", newPassword);
+    if (!settings.seller.empty())
+        body.set("seller", settings.seller);
+    fill(settings, body, request);
+    return true;
+}

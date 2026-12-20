@@ -18,6 +18,7 @@ struct AuthResult
     JsonValue data;                 // |json| parsed (null when it is not valid JSON)
     bool dataChanged = false;       // sync: settings, configs, notices and etag were replaced by this answer
     bool dataCleared = false;       // sync: InvalidCredentials: the configs, settings, notices and etag were deleted
+    bool outcomeUnknown = false;    // changePassword: no answer came, and a check with the new password got none either: the password may or may not be changed
     long long receivedAtMs = 0;     // when the answer was handled (milliseconds since 1970-01-01 UTC)
 
     bool ok() const;

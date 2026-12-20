@@ -451,6 +451,79 @@ std::string AuthClient::lastJson() const
     return m_state->last.json;
 }
 
+// ---- sessions and password
+
+AuthResult AuthClient::sessions(unsigned limit, long long before)
+{
+    AuthSettings settings;
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        settings = m_state->settings;
+    }
+    rizweb::HTTPFetchRequest request;
+    std::string error;
+    if (!buildSessionsRequest(settings, limit, before, request, error))
+        return AuthResult::fromHttpAnswer(0, std::string(), error);
+    int httpStatus = 0;
+    std::string body;
+    std::string transportError;
+    m_http->post(m_state, request, false, httpStatus, body, transportError);
+    return AuthResult::fromHttpAnswer(httpStatus, body, transportError);
+}
+
+AuthResult AuthClient::changePassword(const std::string& newPassword)
+{
+    AuthSettings settings;
+    std::string etag;
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        settings = m_state->settings;
+        etag = m_state->data.etag;
+    }
+    rizweb::HTTPFetchRequest request;
+    std::string error;
+    if (!buildPasswordRequest(settings, newPassword, request, error))
+        return AuthResult::fromHttpAnswer(0, std::string(), error);
+    int httpStatus = 0;
+    std::string body;
+    std::string transportError;
+    m_http->post(m_state, request, false, httpStatus, body, transportError);
+    AuthResult result = AuthResult::fromHttpAnswer(httpStatus, body, transportError);
+
+    if (result.status == AuthStatus::NetworkError) {
+        // no usable answer: the server may have changed it. Ask it with the NEW password (a sync that sends our etag: a small answer).
+        AuthSettings probeSettings = settings;
+        probeSettings.password = newPassword;
+        rizweb::HTTPFetchRequest probe;
+        if (buildSyncRequest(probeSettings, etag, probe, error)) {
+            int probeStatus = 0;
+            std::string probeBody;
+            std::string probeError;
+            m_http->post(m_state, probe, false, probeStatus, probeBody, probeError);
+            const AuthResult answer = AuthResult::fromHttpAnswer(probeStatus, probeBody, probeError);
+            if (answer.ok()) {
+                result.status = AuthStatus::Ok;                 // it was changed
+                result.error.clear();
+            } else if (answer.status == AuthStatus::NetworkError) {
+                result.outcomeUnknown = true;
+            }                                                   // 401 and the rest: it was not changed
+        } else {
+            result.outcomeUnknown = true;
+        }
+    }
+
+    if (result.ok()) {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        m_state->settings.password = newPassword;               // the old one is no longer valid
+        if (m_state->blocked) {
+            m_state->blocked = false;
+            m_state->wakeRequested = true;
+        }
+        m_state->changed.notify_all();
+    }
+    return result;
+}
+
 // ---- notices
 
 std::vector<VpnNotice> AuthClient::noticesToShow() const

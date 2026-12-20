@@ -81,6 +81,22 @@ char* arspand_auth_last_answer(ArsPandAuth* auth);              /* the body of t
 char* arspand_auth_notices_json(ArsPandAuth* auth);             /* JSON array of the notices to show now (not ended, not shown in this run), oldest first; free it */
 void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, int count);   /* call when a notice is on the screen: counted by the server in the background */
 
+/* The connection history (RADIUS sessions) of the user, newest first. Call it only when the user opens that screen, never in the background.
+ * One request from the calling thread (blocks, up to the timeout; not on the UI thread). |limit| 1..100, |before| 0 = first page, else the
+ * "nextBefore" of the previous answer. Returns the status (ARSPAND_OK...); arspand_last_error() has the text of a failure. When |answer_json|
+ * is not NULL it receives the body of the answer exactly as received (free it with arspand_free; NULL when none came):
+ * {"ok":true,"data":{"serverTime":..,"nextBefore":..,"sessions":[{"id","active","startedAt","endedAt","durationSeconds","framedIp",
+ * "downloadBytes","uploadBytes","terminateCause"}]}}. ARSPAND_INVALID_CREDENTIALS: ask for a sync (the password changed or the account is gone). */
+int arspand_auth_sessions(ArsPandAuth* auth, unsigned limit, long long before, char** answer_json);
+
+/* Changes the password of the account: the saved password is the old one. ARSPAND_OK: the library uses the new password from now on (sync,
+ * notices, cores created later; a running core keeps the old one: stop and create it again) and the application MUST save it. ARSPAND_BAD_REQUEST
+ * with "code":"weak_password" in |answer_json|: not 4 to 64 characters. ARSPAND_PASSWORD_UNKNOWN: no answer came and the server could not be
+ * asked either: the password may be changed; the old one stays in the library (a later ARSPAND_INVALID_CREDENTIALS of a sync means it was).
+ * |answer_json| as above. ARSPAND_INVALID_CREDENTIALS: the old password is wrong; ask for a sync. */
+#define ARSPAND_PASSWORD_UNKNOWN 100
+int arspand_auth_change_password(ArsPandAuth* auth, const char* new_password, char** answer_json);
+
 /* ------------------------------------------------------------------------------------------------ ArsPandCore */
 
 typedef struct ArsPandCore ArsPandCore;

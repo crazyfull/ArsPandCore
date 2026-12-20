@@ -150,6 +150,8 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_set_ca_file(path)` | PEM bundle; **required on iOS** (section 8.3) |
 | `arspand_auth_set_verify_tls(0)` | tests only |
 | `arspand_auth_sync()` | one blocking sync, returns the status |
+| `arspand_auth_sessions(auth, limit, before, &answer)` | the connection history (`POST sessions`), newest first, one page per call; `answer` is the JSON body as received (free it with `arspand_free`); `before` = 0 or the `nextBefore` of the previous page. One blocking request: not on the UI thread; call it only when the user opens the screen |
+| `arspand_auth_change_password(auth, new, &answer)` | `POST password`. `ARSPAND_OK`: the library already uses the new password; **save it**; stop and recreate a running core (its tunnels still log in with the old one). `ARSPAND_BAD_REQUEST` + `weak_password` in `answer`: not 4 to 64 chars. `ARSPAND_PASSWORD_UNKNOWN` (100): no answer and the check with the new password got none either; the old one stays, a later 401 of a sync means it was changed. `ARSPAND_INVALID_CREDENTIALS`: the old password is wrong; sync |
 | `arspand_auth_start / stop / request_now` | the timer |
 | `arspand_auth_data_json()` | account, settings, servers, notices, etag (section 6) |
 | `arspand_auth_restore_data(json) / clear_data()` | load a saved copy / forget everything |
