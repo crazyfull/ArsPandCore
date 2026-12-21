@@ -83,6 +83,18 @@ public:
     AuthResult lastResult() const;      // status NetworkError with error "no request yet" before the first one
     std::string lastJson() const;       // the body of the latest answer as received ("" before the first)
 
+    // ---- the connection history and the password (one request each, from the calling thread; not on the UI thread)
+    // The sessions of the user, newest first, |limit| 1..100 per page; |before| 0 = the first page, else the "nextBefore" of the
+    // previous answer. On Ok |json| is the whole answer ({"ok":true,"data":{"serverTime","nextBefore","sessions":[...]}}). Nothing is
+    // saved and the sync data is not touched; a 401 here is handled by the next sync (the caller asks for one).
+    AuthResult sessions(unsigned limit, long long before);
+
+    // Changes the password of the account (the saved one is the "old" password). On Ok the client uses the new password from now
+    // on (sync, notices, the tunnels of cores created later); the application must save it. If the request got no answer the client
+    // asks the server whether the NEW password works (a sync): yes = Ok; no = the password was not changed (status NetworkError);
+    // no answer again = |outcomeUnknown| (the old password stays in the client; a later 401 means it was changed).
+    AuthResult changePassword(const std::string& newPassword);
+
     // ---- notices
     // The notices to show now, oldest id first: not ended (endsAt against the server's clock), not shown in this run.
     std::vector<VpnNotice> noticesToShow() const;

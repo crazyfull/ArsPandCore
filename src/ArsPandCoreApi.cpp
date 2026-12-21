@@ -313,6 +313,36 @@ void arspand_auth_mark_notices_shown(ArsPandAuth* auth, const long long* ids, in
     auth->client.markNoticesShown(std::vector<long long>(ids, ids + count));
 }
 
+int arspand_auth_sessions(ArsPandAuth* auth, unsigned limit, long long before, char** answer_json)
+{
+    if (answer_json)
+        *answer_json = nullptr;
+    if (!auth) {
+        t_lastError = "no handle";
+        return ARSPAND_NETWORK_ERROR;
+    }
+    const AuthResult result = auth->client.sessions(limit, before);
+    t_lastError = result.error;
+    if (answer_json && !result.json.empty())
+        *answer_json = duplicate(result.json);
+    return static_cast<int>(result.status);
+}
+
+int arspand_auth_change_password(ArsPandAuth* auth, const char* new_password, char** answer_json)
+{
+    if (answer_json)
+        *answer_json = nullptr;
+    if (!auth) {
+        t_lastError = "no handle";
+        return ARSPAND_NETWORK_ERROR;
+    }
+    const AuthResult result = auth->client.changePassword(text(new_password));
+    t_lastError = result.error;
+    if (answer_json && !result.json.empty())
+        *answer_json = duplicate(result.json);
+    return result.outcomeUnknown ? ARSPAND_PASSWORD_UNKNOWN : static_cast<int>(result.status);
+}
+
 // ---- ArsPandCore
 
 // The tunnel to |server| of |data| (the options, the DNS server of the settings, the screen-aware tunnel count ...).
