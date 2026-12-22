@@ -1,5 +1,6 @@
 #include "ClientApplication.h"
 
+#include "DeviceId.h"
 #include "LocalSocksConnection.h"
 #include "TerminationSignal.h"
 #include "TunnelPool.h"
@@ -29,6 +30,13 @@ ClientApplication::ClientApplication(const ClientConfig& config)
     , m_handshake(m_config)
     , m_addresses(m_config.cdnAddress, m_config.dnsServer, m_config.dnsPort)
 {
+    if (m_config.deviceId.size() != DeviceId::Length)
+        m_config.deviceId = DeviceId::generate();       // one for this core; every tunnel (and every reconnect of a tunnel) sends it
+}
+
+std::string ClientApplication::deviceIdHex() const
+{
+    return DeviceId::toHex(m_config.deviceId);
 }
 
 TCPSocket* ClientApplication::createLocalConnection(void* context)
@@ -122,6 +130,9 @@ int ClientApplication::run(bool handleSignals)
     if (m_config.udpEnabled)
         NR_LOG(LOG_INFO, "[client] UDP-over-TCP enabled (separate tunnel, idle close after %us, %us with the screen off)",
                m_config.udpIdleSeconds, m_config.udpIdleScreenOffSeconds);
+
+    if (!m_config.authUsername.empty())
+        NR_LOG(LOG_INFO, "[client] device id %s (sent in the login of every tunnel)", deviceIdHex().c_str());
 
     if (loopbackOnly) {
         NR_LOG(LOG_INFO, "[client] SOCKS5 on port %d (IPv4 loopback: %s, IPv6 loopback: %s), %d tunnel(s) to %s:%u",

@@ -10,14 +10,16 @@
 //
 // Both messages are auth packets (AuthPacket.h): bytes in 0..254, a different size and different bytes every time. Their content is
 //
-//   client -> server   ULEN | UNAME (1..255 bytes) | PLEN | PASSWD (0..255 bytes)
+//   client -> server   ULEN | UNAME (1..255 bytes) | PLEN | PASSWD (0..255 bytes) | DEVICE_ID (8 bytes, DeviceId.h)
+//                      (a login without DEVICE_ID, the form of the first versions, is still understood by the server)
 //   server -> client   STATUS (1 byte)           0 = accepted, anything else = refused (the connection is closed)
 namespace TunnelAuthentication {
 
 constexpr size_t MaxFieldLength = 255;
 
-// false when the user name is empty or one of them is longer than 255 bytes
-bool makeRequest(const std::string& username, const std::string& password, std::string& request);
+// false when the user name is empty, one of them is longer than 255 bytes, or |deviceId| is neither empty nor 8 bytes
+// (empty = no DEVICE_ID is sent: only for talking to a server of the first versions)
+bool makeRequest(const std::string& username, const std::string& password, const std::string& deviceId, std::string& request);
 
 enum class Response {
     Incomplete,     // the answer packet is not complete yet

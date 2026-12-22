@@ -1,12 +1,15 @@
 #include "TunnelAuthentication.h"
 
 #include "AuthPacket.h"
+#include "DeviceId.h"
 
 namespace TunnelAuthentication {
 
-bool makeRequest(const std::string& username, const std::string& password, std::string& request)
+bool makeRequest(const std::string& username, const std::string& password, const std::string& deviceId, std::string& request)
 {
     if (username.empty() || username.size() > MaxFieldLength || password.size() > MaxFieldLength)
+        return false;
+    if (!deviceId.empty() && deviceId.size() != DeviceId::Length)
         return false;
 
     std::string content;
@@ -14,6 +17,7 @@ bool makeRequest(const std::string& username, const std::string& password, std::
     content += username;
     content += static_cast<char>(password.size());
     content += password;
+    content += deviceId;
 
     request = AuthPacket::encodeRandom(content, 0, 96);
     return true;
