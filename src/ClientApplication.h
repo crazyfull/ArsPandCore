@@ -46,6 +46,9 @@ public:
         return m_nextRetryMs;
     }
 
+    // The Device-ID of this core (DeviceId.h), as 16 hex digits.
+    std::string deviceIdHex() const;
+
     int connectedTunnelCount() const {
         return m_connectedTunnels;
     }

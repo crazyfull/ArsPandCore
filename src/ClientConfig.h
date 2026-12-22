@@ -33,6 +33,9 @@ struct ClientConfig {
     // (only for talking to a server that does not ask for one). At most 255 bytes each.
     std::string authUsername;
     std::string authPassword;
+    // The Device-ID sent in the login of every tunnel (DeviceId.h): 8 bytes. Empty = ClientApplication makes a random one when it is created
+    // (the normal case: one per core, the same for all its tunnels). Set it only in tests.
+    std::string deviceId;
 
     bool useTls = DefaultClientConfig::UseTls;
     bool tlsVerifyPeer = DefaultClientConfig::TlsVerifyPeer;

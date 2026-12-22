@@ -7,6 +7,7 @@
 #include "JsonValue.h"
 #include "DnsClient.h"
 #include "AuthPacket.h"
+#include "DeviceId.h"
 #include "TunnelAuthentication.h"
 #include "ServerAddressBook.h"
 #include "VpnConfigAdapter.h"
@@ -942,7 +943,7 @@ static void authPacketTests()
     std::set<unsigned char> seen;
     for (int i = 0; i < 50; i++) {
         std::string request;
-        CHECK(TunnelAuthentication::makeRequest("alice", "secret", request));
+        CHECK(TunnelAuthentication::makeRequest("alice", "secret", "", request));
         CHECK(!request.empty() && noByte255(request));
         logins.insert(request);
         sizes.insert(request.size());
@@ -952,7 +953,21 @@ static void authPacketTests()
     CHECK(logins.size() == 50 && sizes.size() > 20);
     CHECK(seen.size() > 200);       // the bytes spread over the whole range, not over a few letters
     std::string request;
-    CHECK(!TunnelAuthentication::makeRequest("", "x", request) && !TunnelAuthentication::makeRequest(std::string(256, 'u'), "x", request));
+    CHECK(!TunnelAuthentication::makeRequest("", "x", "", request) && !TunnelAuthentication::makeRequest(std::string(256, 'u'), "x", "", request) && !TunnelAuthentication::makeRequest("a", "x", "short", request));
+
+    // the Device-ID: 8 bytes after the password; made once, never all zero, different for two cores, 16 hex digits for the logs
+    {
+        const std::string id = DeviceId::generate();
+        CHECK(id.size() == DeviceId::Length && id != std::string(DeviceId::Length, '\0') && DeviceId::toHex(id).size() == 16);
+        CHECK(DeviceId::toHex("short").empty() && DeviceId::toHex(std::string("\x00\x01\xAB\xFF\x10\x20\x30\x40", 8)) == "0001abff10203040");
+        std::set<std::string> ids;
+        for (int i = 0; i < 200; i++)
+            ids.insert(DeviceId::generate());
+        CHECK(ids.size() == 200);
+        std::string withDevice;
+        CHECK(TunnelAuthentication::makeRequest("alice", "secret", id, withDevice) && noByte255(withDevice));
+        CHECK(AuthPacket::parseAt(withDevice, 0, consumed, out) == AuthPacket::Parse::Complete && out == content + id);
+    }
 
     // the answer packets
     const std::string accepted = AuthPacket::encodeRandom(std::string(1, '\0'), 0, 24);

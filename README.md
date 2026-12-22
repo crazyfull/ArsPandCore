@@ -26,13 +26,21 @@ A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServ
    The header is sent as it is and may be **any bytes** (text with or without line ends, binary, blank lines inside);
    ArsPandServer does not parse it and accepts every handshake.
 2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync) as an **auth packet**
-   (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD`) and waits for the answer
+   (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD DEVICE_ID`, where DEVICE_ID is 8 random bytes made once per core, see below) and waits for the answer
    packet (content `00` = accepted). Any other answer (content `01`) means the server refused the account:
    the client closes that connection, counts it (`ClientApplication::authRefusedCount()`, `arspand_core_auth_refused()`), logs
    `refused the user name / password` and tries the next connection only after 30 s (a wrong password is not retried every half second).
    The login follows the handshake at once (an entry without a header sends it as the very first bytes). `ClientConfig::authUsername`
    empty = no login step (only for a server that does not ask for one). At most 255 bytes each; the password is never logged.
 3. **Mux**: only now are Yamux frames exchanged, and the tunnel counts as connected.
+
+   **Device-ID.** Every tunnel of the same user logs in with the same user name and password, so the server cannot tell the tunnels of one
+   connection from the tunnels of another device. The core therefore makes a **Device-ID** (8 random bytes from the operating system's
+   random source, never all zero, `src/DeviceId.h`) once, when it is created, and sends the same value in the login of **all** its tunnels,
+   also after a tunnel reconnected. A new core (every Connect, every launch of the app) makes a new one; nothing is stored. ArsPandServer
+   keeps one session per (user name, Device-ID) and shows the Device-ID as 16 hex digits in its panel; the core logs the same text
+   (`device id ...`) and `arspand_core_device_id()` returns it so an app can show it in its diagnostics. A server of the first versions
+   (before the Device-ID) refuses the longer login: update ArsPandServer first.
 
 The credentials cross the network: use `tls` entries (or a CDN with TLS) when the path is not trusted.
 

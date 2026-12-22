@@ -427,6 +427,11 @@ unsigned arspand_core_auth_refused(ArsPandCore* core)
     return core ? core->application.authRefusedCount() : 0;
 }
 
+char* arspand_core_device_id(ArsPandCore* core)
+{
+    return core ? duplicate(core->application.deviceIdHex()) : nullptr;
+}
+
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core)
 {
     return core ? core->application.uploadedBytes() : 0;
