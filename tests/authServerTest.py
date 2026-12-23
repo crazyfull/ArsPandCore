@@ -172,8 +172,16 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+HANDSHAKE_ANSWERS = [
+    b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n",
+    b"HTTP/1.1 200 OK\nContent-Length: 0\n\n",
+    b"SSH-2.0-OpenSSH_9.6 no line end",
+    bytes(range(256)) + b"\r\n\r\nbinary",
+]
+
+
 class Tunnel(threading.Thread):
-    """A fake ArsPandServer: whatever arrives first is the handshake (answered with a 101 at once) unless it is a login packet
+    """A fake ArsPandServer: whatever arrives first is the handshake (answered at once, each time with another kind of answer) unless it is a login packet
     already (no handshake). The login is the first valid auth packet (tests/authpacket.py); the password "secret" is
     accepted with an answer packet 00, everything else is refused with an answer packet 01 and a close. After an accepted login the connection
     stays open and the mux frames are read."""
@@ -198,7 +206,14 @@ class Tunnel(threading.Thread):
             if state[0] == "invalid":
                 with lock:
                     tunnel_requests.append(data.split(b"\r\n")[0].decode("latin-1"))
-                self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n")
+                # ArsPandServer's answer is configurable: a websocket answer, another status, no line end at all, binary
+                # data, and one that arrives in two pieces. The client has to work with every one of them.
+                with lock:
+                    kind = len(tunnel_requests) % len(HANDSHAKE_ANSWERS)
+                answer = HANDSHAKE_ANSWERS[kind]
+                self.connection.sendall(answer[:7])
+                time.sleep(0.05)
+                self.connection.sendall(answer[7:])
             else:
                 with lock:
                     tunnel_requests.append("(no handshake)")
@@ -220,7 +235,8 @@ class Tunnel(threading.Thread):
             plen = content[1 + ulen] if len(content) > 1 + ulen else 0
             password = content[2 + ulen:2 + ulen + plen]
             with lock:
-                if ulen == 0 or len(content) != 2 + ulen + plen or 255 in packet:
+                device = content[2 + ulen + plen:]     # the Device-ID: 8 bytes, the same for every tunnel of one core
+                if ulen == 0 or len(device) != 8 or not any(device) or 255 in packet:
                     login_problems.append(packet[:40])
                 login_sizes.append(len(packet))
                 login_packets.append(packet)

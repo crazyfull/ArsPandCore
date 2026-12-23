@@ -14,7 +14,7 @@ class TunnelPool;
 // One mux tunnel connection to ArsPandServer (possibly through a CDN).
 //
 // After the TCP connection (and TLS, if enabled) is up:
-//   1. the handshake request (the header of the server entry) is sent as the very first bytes; the answer must be a 101
+//   1. the handshake request (the header of the server entry) is sent as the very first bytes; the answer of the server may be anything
 //   2. the user name and password of the VPN account are sent (TunnelAuthentication.h); sent as an auth packet (bytes 0..254, different every time); an answer packet with content 00 accepts them
 //   3. only now mux frames are sent and interpreted, and the tunnel is reported ready to its TunnelPool.
 // A refused login closes the connection and tells the pool (it waits longer before it tries again).
@@ -35,7 +35,7 @@ protected:
 private:
     enum class State {
         Connecting,         // TCP (and TLS) not established yet
-        AwaitingResponse,   // request sent, waiting for the 101 response
+        AwaitingResponse,   // request sent, waiting for the first bytes of the answer
         AwaitingAuth,       // user name and password sent, waiting for the answer
         Established,        // authenticated, mux frames are processed
         Failed              // handshake or login refused, closing

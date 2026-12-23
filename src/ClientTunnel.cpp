@@ -62,8 +62,15 @@ void ClientTunnel::handleOnData(const uint8_t* data, size_t length)
     }
 }
 
+// The answer of the server to the handshake may be anything (see WebSocketClientHandshake.h): when a login follows, its first
+// bytes start the login, and everything up to the answer packet of the login is skipped.
 void ClientTunnel::processHandshake(const uint8_t* data, size_t length)
 {
+    if (!m_handshake.checksAnswer() && !m_config.authUsername.empty()) {
+        beginAuthentication(std::string(reinterpret_cast<const char*>(data), length));
+        return;
+    }
+
     m_handshakeBuffer.append(reinterpret_cast<const char*>(data), length);
 
     size_t consumed = 0;
@@ -133,6 +140,13 @@ void ClientTunnel::processAuthentication(const uint8_t* data, size_t length)
         establish(std::move(pending));
         break;
     }
+
+    case TunnelAuthentication::Response::NotFound:
+        NR_LOG(LOG_WARN, "[client] %s:%u answered, but no answer to the login is in the data", m_config.cdnAddress.c_str(), m_config.cdnPort);
+        m_state = State::Failed;
+        std::string().swap(m_authBuffer);
+        close(true);
+        break;
 
     case TunnelAuthentication::Response::Refused:
         NR_LOG(LOG_WARN, "[client] %s:%u refused the user name / password", m_config.cdnAddress.c_str(), m_config.cdnPort);

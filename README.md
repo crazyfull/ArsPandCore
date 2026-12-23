@@ -22,9 +22,9 @@ application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServ
 
 A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServer's `docs/PROTOCOL.md`):
 
-1. **Handshake**: right after TCP (and TLS, if used) the client sends the handshake and waits for the `HTTP/1.1 101` response.
+1. **Handshake**: right after TCP (and TLS, if used) the client sends the handshake and waits for the first bytes of the answer.
    The header is sent as it is and may be **any bytes** (text with or without line ends, binary, blank lines inside);
-   ArsPandServer does not parse it and accepts every handshake.
+   ArsPandServer does not parse it and accepts every handshake. **The answer may be anything too** (see "The answer of the server").
 2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync) as an **auth packet**
    (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD DEVICE_ID`, where DEVICE_ID is 8 random bytes made once per core, see below) and waits for the answer
    packet (content `00` = accepted). Any other answer (content `01`) means the server refused the account:
@@ -54,8 +54,17 @@ extra lines. Two details:
   connection** (`[random=N]`: exactly N; the order of the two numbers does not matter, up to 2048). The server cannot
   do this for the client, because every tunnel needs its own. Text that only looks like a marker is sent as it is.
 * An empty `header` means **no handshake**: the mux protocol starts right after TCP / TLS.
-* The `101` answer is only checked for its status line (`Sec-WebSocket-Accept` is not compared: the header is the
-  seller's).
+
+**The answer of the server** is whatever the tunnel of ArsPandServer is configured to send: a websocket `101`, another HTTP status, a
+banner without any line end, binary data. The client does not parse it. Its first bytes are the signal to send the login, and the answer
+to the login is searched for in everything that arrives from then on, so the rest of the handshake answer is skipped even when it
+arrives in several pieces (at most 16 KiB before the answer to the login; then the connection is closed). Consequences:
+
+* A wrong server, CDN page or middlebox is no longer recognised at the handshake: the login is sent to it (an auth packet: obfuscated,
+  **not** encrypted, so use `tls` when the path is not trusted) and the tunnel ends with the handshake timeout or a closed connection.
+* The answer must not be empty: the client waits for it before it logs in.
+* Without a login (`authUsername` empty, only for a server that asks for none) nothing marks the end of the answer, so it has to be an
+  HTTP `101` response that ends with a blank line, as before.
 
 **The command line tool** keeps its fixed, built-in handshake (it is for tests):
 
@@ -67,7 +76,8 @@ Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jzQ==
 Sec-WebSocket-Version: 13
 ```
 
-(`--ws-accept VALUE` makes the tool compare the Accept value; by default it is not checked.)
+(The built-in request is shown with a websocket answer, but the answer is not checked. `--ws-accept VALUE` asks for an HTTP `101`
+answer with exactly that Accept value.)
 
 built from `--host`, `--path`, `--ws-key` and any number of `--header` lines; the response must be `101` with the
 expected `Sec-WebSocket-Accept` (`--ws-accept ""` skips that check). These options do not exist in the apps.

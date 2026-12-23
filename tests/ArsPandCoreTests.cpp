@@ -975,7 +975,14 @@ static void authPacketTests()
     CHECK(TunnelAuthentication::parseResponse(accepted, consumed) == TunnelAuthentication::Response::Accepted && consumed == accepted.size());
     CHECK(TunnelAuthentication::parseResponse(refused, consumed) == TunnelAuthentication::Response::Refused);
     CHECK(TunnelAuthentication::parseResponse(accepted.substr(0, accepted.size() - 1), consumed) == TunnelAuthentication::Response::Incomplete);
-    CHECK(TunnelAuthentication::parseResponse("HTTP/1.1 404 Not Found\r\n", consumed) == TunnelAuthentication::Response::Refused);
+    // whatever the server answered to the handshake comes first and is skipped: text, binary, any line ends
+    const std::string banner = std::string("HTTP/1.1 200 OK\r\n\r\n\xff\x00 hello", 27);
+    CHECK(TunnelAuthentication::parseResponse(banner + accepted + "mux", consumed) == TunnelAuthentication::Response::Accepted &&
+          consumed == banner.size() + accepted.size());
+    CHECK(TunnelAuthentication::parseResponse(banner + refused, consumed) == TunnelAuthentication::Response::Refused);
+    CHECK(TunnelAuthentication::parseResponse(banner, consumed) == TunnelAuthentication::Response::Incomplete);
+    CHECK(TunnelAuthentication::parseResponse(std::string(TunnelAuthentication::MaxBytesBeforeAnswer + 1, '\xff'), consumed) ==
+          TunnelAuthentication::Response::NotFound);
 }
 
 int main(int argc, char** argv)

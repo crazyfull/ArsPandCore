@@ -180,7 +180,7 @@ tunnel needs is taken from that entry and from the settings of the same data:
 |---|---|
 | `host`, `port` | where the tunnels connect |
 | `protocol` | `tls`: TLS with the server name `sni` (or `host` when `sni` is empty); `tcp`: plain |
-| `header` | the handshake: Base64 decoded and sent **as it is** as the first bytes of every connection; `[random=10,160]` in it becomes a new random string (10..160 letters and digits) for every connection; an empty header = no handshake, the login starts at once |
+| `header` | the handshake: Base64 decoded and sent **as it is** as the first bytes of every connection; `[random=10,160]` in it becomes a new random string (10..160 letters and digits) for every connection; an empty header = no handshake, the login starts at once. The answer of the server may be any bytes (it is set on the server's tunnel) and is not checked |
 | `udpOverTcp` | UDP over the tunnel |
 | `minTunnels`, `maxTunnels` | the screen-aware number of tunnels: **up to `maxTunnels` while the screen is on, `minTunnels` while it is off** (`arspand_core_set_screen_off`); the extra tunnels are closed when they carry no stream, and open again when the screen turns on |
 | `settings.dns` | the DNS server that resolves `host` (UDP, with the system resolver as the fallback); empty = the system resolver |
@@ -408,8 +408,8 @@ inside its own callback; call `arspand_core_destroy` only after `arspand_core_ru
 
 * **iOS is not built or tested yet** (section 8.1). Android is built for the four ABIs and compiled, but not run, in CI. The Linux build runs the tests.
 * The number of tunnels follows only the **screen** (max on, min off). It does not grow or shrink with the load.
-* An empty `header` means "no handshake" and a non-empty one is sent as it is and must be answered with an `HTTP/1.1 101` response (the
-  `Sec-WebSocket-Accept` value is not checked). ArsPandServer accepts every handshake, also a request with only the login (no handshake).
+* An empty `header` means "no handshake" and a non-empty one is sent as it is. The server may answer it with **any bytes** (not empty):
+  the answer is not checked, the login follows its first bytes (README "Handshake"). ArsPandServer accepts every handshake, also a request with only the login (no handshake).
 * `[random=a,b]` in a header (random letters and digits, a..b of them, new for every connection) is not in the API document; it is in the data of
   the real server, and only the client can make it per connection. ArsPandServer accepts any text, so letters and digits are fine.
 * The login is the account of the sync: when the password changes, the app signs in again and creates a new core (a running core keeps the old one).

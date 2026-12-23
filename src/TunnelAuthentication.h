@@ -24,10 +24,15 @@ bool makeRequest(const std::string& username, const std::string& password, const
 enum class Response {
     Incomplete,     // the answer packet is not complete yet
     Accepted,
-    Refused         // STATUS != 0, or what arrived is not an answer packet
+    Refused,        // an answer packet with STATUS != 0
+    NotFound        // more than MaxBytesBeforeAnswer arrived without an answer packet
 };
 
-// `consumed` is the size of the answer packet when the result is Accepted
+// The answer packet may follow the (rest of the) handshake answer of the server, which can be any bytes and is skipped.
+constexpr size_t MaxBytesBeforeAnswer = 16384;
+
+// Searches the answer packet in |received|. `consumed` is the number of bytes up to and including it when the result is Accepted
+// (what follows already belongs to the mux protocol).
 Response parseResponse(const std::string& received, size_t& consumed);
 
 } // namespace TunnelAuthentication
