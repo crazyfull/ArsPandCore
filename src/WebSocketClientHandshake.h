@@ -8,14 +8,16 @@
 #include <string>
 #include <string_view>
 
-// Client side of the websocket-style handshake that precedes the mux protocol:
+// Client side of the handshake that precedes the login and the mux protocol.
 //
-//   client -> "GET / HTTP/1.1 ... Upgrade: websocket ... Sec-WebSocket-Key: <key> ..."
-//   server -> "HTTP/1.1 101 Switching Protocols ... Sec-WebSocket-Accept: <accept> ..."
+// The request is the first thing sent on a new tunnel connection (after TCP, and after TLS if it is used). It is either the raw
+// header of the server entry (any bytes) or the built-in websocket-style request of the command line tool.
 //
-// The request is the first thing sent on a new tunnel connection (after TCP, and after TLS if it
-// is used); only after a valid 101 response are mux frames exchanged. Instances are immutable
-// and shared by all tunnels (the request is built once from the configuration).
+// The ANSWER of the server is free as well: ArsPandServer sends whatever its tunnel is configured with (an HTTP response, a
+// banner, binary data). Nothing in it is checked: the first bytes of the answer are the sign to send the login, and the answer
+// to the login is searched for behind them (ClientTunnel). Only when a Sec-WebSocket-Accept value is expected
+// (--ws-accept), or when there is no login to mark the end of the answer, an HTTP "101" response is required.
+// Instances are immutable and shared by all tunnels (the request is built once from the configuration).
 class WebSocketClientHandshake {
 public:
     explicit WebSocketClientHandshake(const ClientConfig& config);
@@ -34,7 +36,12 @@ public:
         return m_required;
     }
 
-    // Inspects the bytes received so far. On Accepted/Rejected `consumed` is the size of the
+    // true: the answer has to be an HTTP 101 response with the configured Sec-WebSocket-Accept (checked by evaluate()).
+    bool checksAnswer() const {
+        return !m_expectedAccept.empty();
+    }
+
+    // Parses the answer as an HTTP "101" response; used when checksAnswer() or when no login follows. On Accepted/Rejected `consumed` is the size of the
     // HTTP response (including the blank line); bytes after it already belong to the mux stream.
     HandshakeResult evaluate(std::string_view received, size_t& consumed) const;
 

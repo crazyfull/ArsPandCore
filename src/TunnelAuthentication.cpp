@@ -25,16 +25,14 @@ bool makeRequest(const std::string& username, const std::string& password, const
 
 Response parseResponse(const std::string& received, size_t& consumed)
 {
+    size_t start = 0;
+    size_t length = 0;
     std::string content;
-    switch (AuthPacket::parseAt(received, 0, consumed, content)) {
-    case AuthPacket::Parse::Incomplete:
-        return Response::Incomplete;
-    case AuthPacket::Parse::Complete:
-        return !content.empty() && content[0] == '\0' ? Response::Accepted : Response::Refused;
-    case AuthPacket::Parse::Invalid:
-        break;
+    if (AuthPacket::scan(received, start, length, content) == AuthPacket::Scan::Found && content.size() == 1) {
+        consumed = start + length;
+        return content[0] == '\0' ? Response::Accepted : Response::Refused;
     }
-    return Response::Refused;
+    return received.size() > MaxBytesBeforeAnswer ? Response::NotFound : Response::Incomplete;
 }
 
 } // namespace TunnelAuthentication

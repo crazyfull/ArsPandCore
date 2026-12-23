@@ -23,7 +23,7 @@ struct ClientConfig {
     std::vector<std::string> requestHeaders;    // extra "Name: value" lines of the upgrade request
     // The handshake of a server from the VPN API ("header" of a config): when |useRawHandshake| is set, |rawHandshake| is
     // sent as it is, as the first bytes of every tunnel connection, instead of the request built from the fields above.
-    // The answer must still be a "HTTP/1.1 101" response (no Sec-WebSocket-Accept check: the header is the seller's).
+    // The answer of the server is not checked at all (any bytes): the login tells whether it is the right server.
     // An empty |rawHandshake| means no handshake at all: the mux protocol starts right after TCP (and TLS).
     bool useRawHandshake = false;
     std::string rawHandshake;
