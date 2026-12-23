@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)     # BoringSSL (built together with this project) needs 3.22
 
-project(ArsPandCore VERSION 1.2.0 LANGUAGES C CXX)
+project(ArsPandCore VERSION 1.3.0 LANGUAGES C CXX)
 
 # ArsPandCore: the core of the VPN apps (iOS, Android, desktop): a STATIC library.
 #   ArsPandCore                the library (all of src/ except main.cpp)
