@@ -30,6 +30,9 @@ public:
     // grow signs in again (the password may have changed) and recreates the core.
     unsigned authRefusedCount() const { return m_authRefused; }
 
+    // Thread-safe: 0, or why the server disconnected this device (2 by an administrator / RADIUS, 3 used on another device).
+    int disconnectReason() const { return m_disconnectReason; }
+
     // Thread-safe: how many bytes the applications sent into the tunnels / received from them since run() started (the payload
     // of the streams, i.e. the SOCKS5 requests, replies and data of every connection over all tunnels, UDP included; not the
     // handshake, the login, the mux headers or TLS). Updated after every loop slice.
@@ -72,6 +75,7 @@ private:
     std::atomic<bool> m_stopRequested { false };
     std::atomic<int> m_connectedTunnels { 0 };
     std::atomic<unsigned> m_authRefused { 0 };
+    std::atomic<int> m_disconnectReason { 0 };
     std::atomic<int> m_udpTunnelUp { 0 };
     std::atomic<int> m_nextRetryMs { -1 };
     std::atomic<unsigned long long> m_uploadedBytes { 0 };

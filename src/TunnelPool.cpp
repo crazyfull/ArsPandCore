@@ -34,7 +34,7 @@ void TunnelPool::start()
 // one is left alone and closed on a later pass), the ones below it are connected again.
 void TunnelPool::applyTarget()
 {
-    if (m_stopped)
+    if (m_stopped || m_disconnectReason != 0)
         return;
     const size_t target = targetCount();
     for (size_t index = 0; index < m_slots.size(); index++) {
@@ -87,6 +87,18 @@ void TunnelPool::tick(uint64_t nowMs)
     if (m_stopped)
         return;
 
+    if (m_closeAll) {
+        m_closeAll = false;
+        closeUdpTunnel("disconnected by the server");
+        for (TunnelSlot& slot : m_slots) {
+            if (!slot.tunnel)
+                continue;
+            ClientTunnel* tunnel = slot.tunnel;
+            slot.tunnel = nullptr;
+            slot.ready = false;
+            tunnel->close(true);
+        }
+    }
     checkUdpIdle(nowMs);
     applyTarget();
 
@@ -187,6 +199,18 @@ void TunnelPool::onAuthRefused(ClientTunnel& tunnel)
         slot->reconnectDelayMs = std::max(slot->reconnectDelayMs, DefaultClientConfig::AuthRefusedRetryDelayMs);
 }
 
+void TunnelPool::onServerDisconnect(int reason)
+{
+    if (m_disconnectReason == 0) {
+        m_disconnectReason = reason;
+        m_closeAll = true;
+        for (TunnelSlot& slot : m_slots)
+            slot.reconnectScheduled = false;
+    } else if (reason == 3) {
+        m_disconnectReason = reason;        // the more telling one wins
+    }
+}
+
 void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
 {
     if (&tunnel == m_udpTunnel) {
@@ -213,7 +237,7 @@ void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
 void TunnelPool::connectSlot(size_t index)
 {
     TunnelSlot& slot = m_slots[index];
-    if (m_stopped || slot.tunnel || index >= targetCount())
+    if (m_stopped || m_disconnectReason != 0 || slot.tunnel || index >= targetCount())
         return;
 
     ClientTunnel* tunnel = new ClientTunnel(*this, m_config, m_handshake);
@@ -244,7 +268,7 @@ void TunnelPool::connectSlot(size_t index)
 void TunnelPool::scheduleReconnect(size_t index)
 {
     TunnelSlot& slot = m_slots[index];
-    if (m_stopped || slot.reconnectScheduled || slot.tunnel || index >= targetCount())
+    if (m_stopped || m_disconnectReason != 0 || slot.reconnectScheduled || slot.tunnel || index >= targetCount())
         return;
 
     m_addresses.noteFailure();      // (the address may have changed: look the name up again)
@@ -272,7 +296,7 @@ TunnelSlot* TunnelPool::findSlot(ClientTunnel& tunnel, size_t& index)
 
 bool TunnelPool::requestUdpTunnel(UdpTunnelWaiter* waiter)
 {
-    if (!m_config.udpEnabled || m_stopped)
+    if (!m_config.udpEnabled || m_stopped || m_disconnectReason != 0)
         return false;
 
     if (m_udpTunnel && m_udpReady) {

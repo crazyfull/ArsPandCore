@@ -30,7 +30,12 @@ Response parseResponse(const std::string& received, size_t& consumed)
     std::string content;
     if (AuthPacket::scan(received, start, length, content) == AuthPacket::Scan::Found && content.size() == 1) {
         consumed = start + length;
-        return content[0] == '\0' ? Response::Accepted : Response::Refused;
+        switch (content[0]) {
+        case 0: return Response::Accepted;
+        case 2: return Response::Disconnected;
+        case 3: return Response::UsedElsewhere;
+        default: return Response::Refused;
+        }
     }
     return received.size() > MaxBytesBeforeAnswer ? Response::NotFound : Response::Incomplete;
 }

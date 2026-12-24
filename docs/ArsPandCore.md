@@ -124,6 +124,11 @@ reports it to the server in the background and re-sends after a failure.
 already deleted its copy of settings, servers and notices and stopped trying: the app must **disconnect, delete its saved
 copy** of the data, keep URL and username, and ask for a new password (`arspand_auth_set_credentials()` makes the timer try at once).
 
+**Disconnected by the server.** Poll `arspand_core_disconnected()` with the other status functions. When it is not 0 the app **stops the VPN**
+(`arspand_core_stop`, then destroy), shows the reason ("disconnected by the server" / "your account is in use on another device") and **does not
+connect again by itself**: an automatic reconnect would take the place of the other device again and the two would disconnect each other for
+ever. When the user presses Connect, a new core is created (new Device-ID) and is let in if the account allows it.
+
 **Refused tunnel login.** ArsPandServer checks the same user name and password at every tunnel connection. If `arspand_core_auth_refused()` grows
 (or the log shows `refused the user name / password`) the account no longer works on that server: call `arspand_auth_sync` (it answers
 `INVALID_CREDENTIALS` when the password really changed; "Wrong password later" above), and after a new password create a new core. The library
@@ -159,6 +164,7 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_notices_json()`, `_mark_notices_shown(ids, n)` | notices to show / report |
 | `arspand_core_create(auth, id, options_json)`, `arspand_core_create_named(auth, name, options_json)` | tunnel to the server with this id / name (the first with that name); options below |
 | `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened, 3 = TLS not available, 6 = user name / password longer than 255 bytes |
+| `arspand_core_disconnected(core)` | `0`, or why ArsPandServer disconnected this device: `ARSPAND_DISCONNECTED_BY_SERVER` (2, administrator / RADIUS) or `ARSPAND_USED_ON_ANOTHER_DEVICE` (3). The core makes no more connections. See "Disconnected by the server" |
 | `arspand_core_auth_refused(core)` | how many tunnel connections ArsPandServer refused because of the user name / password. When it grows: `arspand_auth_sync` (the password may have changed; section 4) and create a new core |
 | `arspand_core_uploaded_bytes / arspand_core_downloaded_bytes` | **the traffic of this connection**: bytes the apps of the phone sent into / received from the tunnels since `arspand_core_run` started, summed over all connected tunnels (and UDP). See section 5.1 |
 | `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; **screen off: only `minTunnels` stay and the UDP idle time is shorter; on: up to `maxTunnels`**. Call it from the screen on/off events, also before `arspand_core_run` |
@@ -381,6 +387,7 @@ func currentData() -> Data? {
 | Retry 30 s / 1 / 2 / 5 min, 429 >= 5 min, at most one sync per 10 s | library |
 | Only 401 `invalid_credentials` deletes data; every other failure keeps it | library |
 | After 401: disconnect, delete the saved copy, keep URL and username, ask for a new password | **app** |
+| `arspand_core_disconnected()` is not 0: stop the VPN, show why, do not reconnect by itself | **app** |
 | `arspand_core_auth_refused()` grows: sync again, and create a new core after a new password (the core keeps the password it was created with) | **app** |
 | 403 `account_disabled`: keep the data, show the message, may refuse to start tunnels | **app** |
 | Save URL, username, password (and seller) in the OS secure storage after the first successful sync; never log or put in a URL | **app** |

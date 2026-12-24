@@ -115,8 +115,8 @@ def request(user, password):
     return encode_random(bytes([len(user)]) + user + bytes([len(password)]) + password, 0, 96)
 
 
-def response(accepted):
-    return encode_random(b"\x00" if accepted else b"\x01", 0, 24)
+def response(accepted, status=1):
+    return encode_random(b"\x00" if accepted else bytes([status]), 0, 24)
 
 
 def decode_response(data):

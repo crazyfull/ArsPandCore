@@ -243,7 +243,8 @@ class Tunnel(threading.Thread):
             accepted = password == b"secret"
             with lock:
                 tunnel_logins.append((user.decode(), password.decode(), accepted))
-            self.connection.sendall(lp.response(accepted))
+            # the password "elsewhere" stands for a device that was disconnected because the account is in use on another one
+            self.connection.sendall(lp.response(accepted, 3 if password == b"elsewhere" else 1))
             if not accepted:
                 return
             while self.connection.recv(4096):
@@ -428,7 +429,7 @@ def main():
             problems.append("the random part of the handshake repeated")
         # the login of the tunnels: the account of the sync, once per connection, before anything else
         users = {(user, password) for user, password, _ in tunnel_logins}
-        if not users <= {("core", "secret"), ("core", "wrong"), ("cli", "secret")} or ("core", "wrong") not in users:
+        if not users <= {("core", "secret"), ("core", "wrong"), ("core", "elsewhere"), ("cli", "secret")} or ("core", "wrong") not in users:
             problems.append("tunnel logins: %r" % sorted(users))
         if any(accepted != (password == "secret") for _, password, accepted in tunnel_logins) or login_problems:
             problems.append("login bytes: %r %r" % (tunnel_logins, login_problems))

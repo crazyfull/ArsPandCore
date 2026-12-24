@@ -125,6 +125,12 @@ int arspand_core_run(ArsPandCore* core);
 void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
 int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels that finished the handshake AND the login right now */
 unsigned arspand_core_auth_refused(ArsPandCore* core);      /* tunnel connections ArsPandServer refused because of the user name / password since the start; when it grows: sign in again (arspand_auth_sync), the password may have changed, and create a new core */
+/* 0 while all is well. Not 0: ArsPandServer disconnected this device and the core makes no more connections (it keeps running until
+ * arspand_core_stop). The app stops the VPN, tells the user and does NOT reconnect by itself; when the user presses Connect, a new core
+ * (with a new Device-ID) is let in again. */
+#define ARSPAND_DISCONNECTED_BY_SERVER 2    /* by an administrator or the RADIUS server */
+#define ARSPAND_USED_ON_ANOTHER_DEVICE 3    /* the account logged in on another device */
+int arspand_core_disconnected(ArsPandCore* core);
 char* arspand_core_device_id(ArsPandCore* core);                          /* the Device-ID of this core as 16 hex digits (8 random bytes made when the core was created and sent in the login of every tunnel; ArsPandServer shows the same text). Free with arspand_free. NULL for a NULL core */
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);      /* bytes the apps of the phone sent into the tunnels since arspand_core_run started (stream payload, all tunnels and UDP; not handshake / login / mux headers / TLS). Updated after every loop slice (at most about a second old); stays readable after the stop. It counts one connection: a new core starts from 0. */
 int arspand_core_next_retry_ms(ArsPandCore* core);                      /* milliseconds until the next try to connect a tunnel that is down, as of the last loop slice (at most about a second old; count down yourself between calls). -1: no try is waiting (all tunnels are connected, or a try is running right now). Retries are automatic: 0.5 s after the first failure, doubling up to 10 s (30 s after the server refused the login). Used for "Connecting... next try in N s". */

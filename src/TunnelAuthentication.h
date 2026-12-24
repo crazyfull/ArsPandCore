@@ -24,7 +24,9 @@ bool makeRequest(const std::string& username, const std::string& password, const
 enum class Response {
     Incomplete,     // the answer packet is not complete yet
     Accepted,
-    Refused,        // an answer packet with STATUS != 0
+    Refused,        // an answer packet with any other STATUS != 0: try again later
+    Disconnected,   // STATUS 2: disconnected by an administrator or the RADIUS server: stop trying
+    UsedElsewhere,  // STATUS 3: the same, because another device of the account logged in: stop trying
     NotFound        // more than MaxBytesBeforeAnswer arrived without an answer packet
 };
 

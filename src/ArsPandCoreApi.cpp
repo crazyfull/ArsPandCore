@@ -427,6 +427,11 @@ unsigned arspand_core_auth_refused(ArsPandCore* core)
     return core ? core->application.authRefusedCount() : 0;
 }
 
+int arspand_core_disconnected(ArsPandCore* core)
+{
+    return core ? core->application.disconnectReason() : 0;
+}
+
 char* arspand_core_device_id(ArsPandCore* core)
 {
     return core ? duplicate(core->application.deviceIdHex()) : nullptr;

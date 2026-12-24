@@ -92,6 +92,11 @@ public:
     void onTunnelGoAway(ClientTunnel& tunnel);
     // The server refused the user name / password of this tunnel: the next try waits DefaultClientConfig::AuthRefusedRetryDelayMs.
     void onAuthRefused(ClientTunnel& tunnel);
+    // The server told a tunnel that this device was disconnected (login status |reason|, 2 or 3): every tunnel is closed and no new one
+    // is made. Only a new core (the user connects again) is let in.
+    void onServerDisconnect(int reason);
+    // Loop thread: 0, or the reason of onServerDisconnect().
+    int disconnectReason() const { return m_disconnectReason; }
 
     // Thread-safe: how many tunnel connections the server refused because of the user name / password since the start.
     uint32_t authRefusedCount() const { return m_authRefused; }
@@ -132,6 +137,8 @@ private:
     std::vector<UdpTunnelWaiter*> m_udpWaiters;
     uint64_t m_udpLastActivityMs = 0;
     uint64_t m_udpNextAttemptMs = 0;
+    int m_disconnectReason = 0;             // != 0: nothing is connected any more
+    bool m_closeAll = false;                // close the tunnels on the next tick (not inside a tunnel's own callback)
     bool m_udpAuthRefused = false;          // the UDP tunnel was just refused: its retry waits longer
     std::atomic<uint32_t> m_authRefused { 0 };
     uint64_t m_uploadedBytes = 0;           // reactor thread only

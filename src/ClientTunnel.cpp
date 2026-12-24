@@ -130,7 +130,8 @@ void ClientTunnel::processAuthentication(const uint8_t* data, size_t length)
     m_authBuffer.append(reinterpret_cast<const char*>(data), length);
 
     size_t consumed = 0;
-    switch (TunnelAuthentication::parseResponse(m_authBuffer, consumed)) {
+    const TunnelAuthentication::Response response = TunnelAuthentication::parseResponse(m_authBuffer, consumed);
+    switch (response) {
     case TunnelAuthentication::Response::Incomplete:
         break;
 
@@ -155,6 +156,17 @@ void ClientTunnel::processAuthentication(const uint8_t* data, size_t length)
         m_pool.onAuthRefused(*this);
         close(true);
         break;
+
+    case TunnelAuthentication::Response::Disconnected:
+    case TunnelAuthentication::Response::UsedElsewhere: {
+        const bool elsewhere = response == TunnelAuthentication::Response::UsedElsewhere;
+        NR_LOG(LOG_WARN, "[client] disconnected by the server%s: no more tries", elsewhere ? " (the account is in use on another device)" : "");
+        m_state = State::Failed;
+        std::string().swap(m_authBuffer);
+        m_pool.onServerDisconnect(elsewhere ? 3 : 2);
+        close(true);
+        break;
+    }
     }
 }
 

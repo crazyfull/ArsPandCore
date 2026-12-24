@@ -864,6 +864,18 @@ static void tunnelTests()
     arspand_core_stop(refused);
     third.join();
     arspand_core_destroy(refused);
+
+    // "used on another device": the core says so and makes no further connection
+    arspand_auth_set_credentials(auth, "core", "elsewhere");
+    ArsPandCore* kicked = arspand_core_create_named(auth, "Tun", options.c_str());
+    CHECK(kicked != nullptr && arspand_core_disconnected(kicked) == 0);
+    std::thread fourth([&] { code = arspand_core_run(kicked); });
+    CHECK(waitUntil([&] { return arspand_core_disconnected(kicked) == ARSPAND_USED_ON_ANOTHER_DEVICE; }, 15));
+    pause(2000);
+    CHECK(arspand_core_next_retry_ms(kicked) == -1 && arspand_core_connected_tunnels(kicked) == 0 && arspand_core_auth_refused(kicked) == 0);
+    arspand_core_stop(kicked);
+    fourth.join();
+    arspand_core_destroy(kicked);
     arspand_auth_destroy(auth);
 }
 
@@ -974,6 +986,8 @@ static void authPacketTests()
     const std::string refused = AuthPacket::encodeRandom(std::string(1, '\x01'), 0, 24);
     CHECK(TunnelAuthentication::parseResponse(accepted, consumed) == TunnelAuthentication::Response::Accepted && consumed == accepted.size());
     CHECK(TunnelAuthentication::parseResponse(refused, consumed) == TunnelAuthentication::Response::Refused);
+    CHECK(TunnelAuthentication::parseResponse(AuthPacket::encodeRandom(std::string(1, '\x02'), 0, 24), consumed) == TunnelAuthentication::Response::Disconnected);
+    CHECK(TunnelAuthentication::parseResponse(AuthPacket::encodeRandom(std::string(1, '\x03'), 0, 24), consumed) == TunnelAuthentication::Response::UsedElsewhere);
     CHECK(TunnelAuthentication::parseResponse(accepted.substr(0, accepted.size() - 1), consumed) == TunnelAuthentication::Response::Incomplete);
     // whatever the server answered to the handshake comes first and is skipped: text, binary, any line ends
     const std::string banner = std::string("HTTP/1.1 200 OK\r\n\r\n\xff\x00 hello", 27);
