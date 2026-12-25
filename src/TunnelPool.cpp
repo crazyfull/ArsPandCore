@@ -189,25 +189,42 @@ void TunnelPool::onAuthRefused(ClientTunnel& tunnel)
 
 void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
 {
-    if (&tunnel == m_udpTunnel) {
-        // no new flows on it; it ends with its streams. The next flow connects a new one.
-        NR_LOG(LOG_INFO, "[client] UDP tunnel received GoAway");
-        m_udpTunnel = nullptr;
-        m_udpReady = false;
-        return;
-    }
-
     size_t index = 0;
-    TunnelSlot* slot = findSlot(tunnel, index);
-    if (!slot)
+    if (&tunnel != m_udpTunnel && !findSlot(tunnel, index))
         return;
 
-    // The server accepts no new streams on this tunnel. It keeps running until its streams end
-    // and is deleted by the reactor when it closes; meanwhile a replacement is connected.
-    NR_LOG(LOG_INFO, "[client] tunnel %zu received GoAway, replacing it", index);
-    slot->tunnel = nullptr;
-    slot->ready = false;
-    scheduleReconnect(index);
+    const uint32_t seconds = m_config.disconnectedRetrySeconds;
+    m_holdUntilMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(seconds) * 1000;
+    NR_LOG(LOG_WARN, "[client] disconnected by the server: connecting again in %u s", seconds);
+
+    // All tunnels go, also the ones that are still connecting: a login from one of them would be a new session on the server.
+    // The pointer is cleared first, so onTunnelClosed() does not schedule anything for it.
+    for (TunnelSlot& slot : m_slots) {
+        slot.reconnectScheduled = false;
+        ClientTunnel* closing = slot.tunnel;
+        slot.tunnel = nullptr;
+        slot.ready = false;
+        if (closing)
+            closing->close(true);
+    }
+    ClientTunnel* udp = m_udpTunnel;
+    m_udpTunnel = nullptr;
+    m_udpReady = false;
+    m_udpNextAttemptMs = m_holdUntilMs;
+    if (udp)
+        udp->close(true);
+    failUdpWaiters();
+
+    for (size_t i = 0; i < targetCount(); i++)
+        scheduleAfterHold(i);
+}
+
+void TunnelPool::scheduleAfterHold(size_t index)
+{
+    TunnelSlot& slot = m_slots[index];
+    slot.reconnectScheduled = true;
+    slot.reconnectAtMs = m_holdUntilMs;
+    slot.reconnectDelayMs = DefaultClientConfig::ReconnectInitialDelayMs;
 }
 
 void TunnelPool::connectSlot(size_t index)
@@ -215,6 +232,10 @@ void TunnelPool::connectSlot(size_t index)
     TunnelSlot& slot = m_slots[index];
     if (m_stopped || slot.tunnel || index >= targetCount())
         return;
+    if (m_loop.getCachedNowMs() < m_holdUntilMs) {      // (the screen was turned on meanwhile)
+        scheduleAfterHold(index);
+        return;
+    }
 
     ClientTunnel* tunnel = new ClientTunnel(*this, m_config, m_handshake);
     tunnel->setReactor(&m_loop);

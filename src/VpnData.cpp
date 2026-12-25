@@ -61,6 +61,9 @@ VpnSettings readSettings(const JsonValue& json)
     const long long interval = number(json, "refreshIntervalSeconds", 0);
     if (interval > 0)
         settings.refreshIntervalSeconds = static_cast<unsigned>(std::min<long long>(interval, 86400));
+    const long long delay = number(json, "reconnectDelaySeconds", 0);
+    if (delay > 0)
+        settings.reconnectDelaySeconds = static_cast<unsigned>(std::min<long long>(delay, 3600));
     return settings;
 }
 

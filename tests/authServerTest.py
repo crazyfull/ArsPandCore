@@ -67,6 +67,12 @@ def data_for(user, etag):
                                 "minTunnels": 1, "maxTunnels": 3, "futureField": "kept"}]
             data["notices"] = []
             return data
+        if user == "kicked":
+            data["settings"] = {"dns": "", "refreshIntervalSeconds": 1800, "reconnectDelaySeconds": 4}
+            data["configs"] = [{"id": 1, "name": "Tun", "host": "127.0.0.1", "port": TUNNEL_PORT[0], "country": "DE", "protocol": "tcp",
+                                "sni": "", "header": "", "udpOverTcp": False, "minTunnels": 1, "maxTunnels": 3}]
+            data["notices"] = []
+            return data
         if user == "cli":
             header = "SSH /[random=10,160]/ HTTP/1.1\r\nHost: cli.example\r\n\r\n"
             data["settings"] = {"dns": "", "refreshIntervalSeconds": 1800}
@@ -154,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, answer = error(401, "invalid_credentials", "Wrong username or password")
             elif user == "weird401":
                 status, answer = error(401, "something_else", "Unexpected")
-            elif user in ("alice", "dup", "tick", "seenbad", "core", "cli"):
+            elif user in ("alice", "dup", "tick", "seenbad", "core", "cli", "kicked"):
                 answer = {"ok": True, "data": data_for(user, body.get("etag", ""))}
                 if user == "alice":
                     answer["data"]["echoPassword"] = password
@@ -178,6 +184,31 @@ HANDSHAKE_ANSWERS = [
     b"SSH-2.0-OpenSSH_9.6 no line end",
     bytes(range(256)) + b"\r\n\r\nbinary",
 ]
+
+
+KICKED = []          # the connections of user "kicked" before the one disconnect
+
+
+def disconnect_once(connection):
+    """2 s after the first login of user "kicked": Yamux GoAway (Normal) on its tunnels and close, like ArsPandServer. Once."""
+    def disconnect():
+        with lock:
+            connections = list(KICKED)
+            KICKED.append(None)
+        for one in connections:
+            if one is not None:
+                try:
+                    one.sendall(bytes([0, 3]) + bytes(10))
+                    one.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+    with lock:
+        if None in KICKED:
+            return
+        first = not KICKED
+        KICKED.append(connection)
+    if first:
+        threading.Timer(2.0, disconnect).start()
 
 
 class Tunnel(threading.Thread):
@@ -246,6 +277,8 @@ class Tunnel(threading.Thread):
             self.connection.sendall(lp.response(accepted))
             if not accepted:
                 return
+            if user == b"kicked":
+                disconnect_once(self.connection)
             while self.connection.recv(4096):
                 pass
         except OSError:
@@ -428,7 +461,7 @@ def main():
             problems.append("the random part of the handshake repeated")
         # the login of the tunnels: the account of the sync, once per connection, before anything else
         users = {(user, password) for user, password, _ in tunnel_logins}
-        if not users <= {("core", "secret"), ("core", "wrong"), ("cli", "secret")} or ("core", "wrong") not in users:
+        if not users <= {("core", "secret"), ("core", "wrong"), ("cli", "secret"), ("kicked", "secret")} or ("core", "wrong") not in users:
             problems.append("tunnel logins: %r" % sorted(users))
         if any(accepted != (password == "secret") for _, password, accepted in tunnel_logins) or login_problems:
             problems.append("login bytes: %r %r" % (tunnel_logins, login_problems))
@@ -442,6 +475,8 @@ def main():
         if tunnel_open[1] < 3:
             problems.append("never more than %d tunnels at once (max is 3)" % tunnel_open[1])
         print("tunnel connections: %d, most open at once: %d" % (len(tunnel_requests), tunnel_open[1]))
+        for problem in problems:
+            print("problem:", problem)
         return 1 if result.returncode or problems or not received else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

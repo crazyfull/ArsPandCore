@@ -23,5 +23,6 @@ bool makeClientConfig(const VpnConfig& server, const VpnSettings& settings, cons
     result.minTunnelCount = std::min(std::max(server.minTunnels, DefaultClientConfig::MinTunnelCount), maxTunnels);
     result.tunnelCount = maxTunnels;
     result.dnsServer = settings.dns;
+    result.disconnectedRetrySeconds = settings.reconnectDelaySeconds;
     return true;
 }

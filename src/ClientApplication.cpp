@@ -167,7 +167,7 @@ int ClientApplication::run(bool handleSignals)
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;
         const uint64_t retryAt = pool->nextDeadlineMs();
         const uint64_t now = loop.getCachedNowMs();
-        m_nextRetryMs = retryAt == 0 ? -1 : static_cast<int>(retryAt > now ? std::min<uint64_t>(retryAt - now, 600000) : 0);
+        m_nextRetryMs = retryAt == 0 ? -1 : static_cast<int>(retryAt > now ? std::min<uint64_t>(retryAt - now, 3600000) : 0);
     }
 
     NR_LOG(LOG_INFO, "[client] shutting down");

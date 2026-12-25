@@ -78,6 +78,9 @@ constexpr int ReconnectMaxDelayMs = 10000;
 // After a tunnel was refused because of the user name / password: wait this long before the next try (the same wrong
 // password every half second would be a flood; the sync timer may bring a new password meanwhile)
 constexpr int AuthRefusedRetryDelayMs = 30000;
+// After the server disconnected the user (Yamux GoAway: the panel or RADIUS): wait this long before connecting again, unless
+// the settings of the account say otherwise (reconnectDelaySeconds)
+constexpr unsigned ReconnectDelayAfterDisconnectSeconds = 15;
 
 } // namespace DefaultClientConfig
 

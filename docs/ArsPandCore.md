@@ -129,6 +129,12 @@ copy** of the data, keep URL and username, and ask for a new password (`arspand_
 `INVALID_CREDENTIALS` when the password really changed; "Wrong password later" above), and after a new password create a new core. The library
 retries a refused tunnel only every 30 s on its own.
 
+**Disconnected by the server.** When the user is disconnected (ArsPandServer panel, or the RADIUS server), ArsPandServer sends a Yamux GoAway.
+The library then closes all tunnels (the UDP one too), opens none for `settings.reconnectDelaySeconds` seconds (default 15, at most 3600) and then
+connects again by itself; turning the screen on or off does not shorten the wait. `arspand_core_connected_tunnels()` is 0 meanwhile and
+`arspand_core_next_retry_ms()` counts the wait down, so the app needs nothing new. The value is the one the core was created with: a changed
+setting counts from the next Connect. A lost network is not a disconnect: those tunnels are reconnected at once, as before.
+
 ## 5. C API reference
 
 All in `ArsPandCore.h` (comments there are the full reference). Summary:
@@ -145,7 +151,7 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_set_credentials / _seller / _server` | change the input; a timer that waits for it tries again |
 | `arspand_auth_set_client_info(platform, os_version, app_version)` | `"android"` / `"ios"`, `"Android 14 (API 34)"`, `"0.1.0"`; sent as `platform`, `osVersion`, `appVersion` in the body of every request (sync and notices/seen), plus `coreVersion` (added by the core, = `arspand_core_version()`) and a header `User-Agent: ArsPand/<app> (<platform>; <os>) core/<core>`. Call it right after create. Empty = not sent |
 | `arspand_core_version()` | the version of the library (CMake `project(... VERSION)`) |
-| `arspand_core_next_retry_ms(core)` | ms until the next automatic reconnect try (as of the last loop slice, count down yourself); `-1` = none waiting. Back-off: 0.5 s, doubling to 10 s; 30 s after a refused login. For a "next try in N s" line under the Connect button |
+| `arspand_core_next_retry_ms(core)` | ms until the next automatic reconnect try (as of the last loop slice, count down yourself); `-1` = none waiting. Back-off: 0.5 s, doubling to 10 s; 30 s after a refused login, `settings.reconnectDelaySeconds` after a disconnect by the server. For a "next try in N s" line under the Connect button |
 | `arspand_auth_set_interval_seconds(n)` | 0 (default) = follow the server |
 | `arspand_auth_set_ca_file(path)` | PEM bundle; **required on iOS** (section 8.3) |
 | `arspand_auth_set_verify_tls(0)` | tests only |
@@ -223,7 +229,7 @@ unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core);   /* tunnel
 {"etag":"v1-...","serverTime":1765000000,"changed":true,
  "account":{"username":"ali","enable":true,"sharedUsers":1,"profiles":[{"id":1,"name":"Plan","nameForUsers":"Gold","status":"active",
             "remainingSeconds":86400,"totalRemaining":5000000000,"totalLimit":9000000000, "...":"see 6.4"}]},
- "settings":{"dns":"1.1.1.1","refreshIntervalSeconds":1800},
+ "settings":{"dns":"1.1.1.1","refreshIntervalSeconds":1800,"reconnectDelaySeconds":15},
  "configs":[{"id":3,"name":"Berlin","host":"de1.example.com","port":443,"country":"DE","protocol":"tls","sni":"cdn.example.com",
              "header":"R0VU...","udpOverTcp":true,"minTunnels":2,"maxTunnels":8}],
  "notices":[{"id":12,"title":"Welcome","body":"**Hello**","format":"markdown","direction":"auto","maxViews":3,"endsAt":0}]}

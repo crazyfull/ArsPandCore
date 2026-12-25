@@ -89,6 +89,8 @@ public:
     // Notifications from ClientTunnel (reactor thread).
     void onTunnelReady(ClientTunnel& tunnel);
     void onTunnelClosed(ClientTunnel& tunnel);
+    // The server sent GoAway (Normal): the user was disconnected by the panel or RADIUS. All tunnels are closed and none is
+    // opened before ClientConfig::disconnectedRetrySeconds are over.
     void onTunnelGoAway(ClientTunnel& tunnel);
     // The server refused the user name / password of this tunnel: the next try waits DefaultClientConfig::AuthRefusedRetryDelayMs.
     void onAuthRefused(ClientTunnel& tunnel);
@@ -114,6 +116,7 @@ private:
     void connectSlot(size_t index);
     void scheduleReconnect(size_t index);
     TunnelSlot* findSlot(ClientTunnel& tunnel, size_t& index);
+    void scheduleAfterHold(size_t index);
 
     netrector::EventLoop& m_loop;
     const ClientConfig& m_config;
@@ -138,6 +141,7 @@ private:
     uint64_t m_downloadedBytes = 0;
     bool m_screenOff = false;
     uint64_t m_nowMs = 0;
+    uint64_t m_holdUntilMs = 0;             // no connection before this (the server disconnected the user)
 };
 
 #endif // TUNNELPOOL_H
