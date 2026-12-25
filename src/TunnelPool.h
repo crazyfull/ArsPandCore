@@ -92,7 +92,8 @@ public:
     // The server sent GoAway (Normal): the user was disconnected by the panel or RADIUS. All tunnels are closed and none is
     // opened before ClientConfig::disconnectedRetrySeconds are over.
     void onTunnelGoAway(ClientTunnel& tunnel);
-    // The server refused the user name / password of this tunnel: the next try waits DefaultClientConfig::AuthRefusedRetryDelayMs.
+    // The server refused the user name / password of this tunnel: the next try waits DefaultClientConfig::AuthRefusedRetryDelayMs,
+    // or ClientConfig::disconnectedRetrySeconds while the user is coming back after a disconnect.
     void onAuthRefused(ClientTunnel& tunnel);
 
     // Thread-safe: how many tunnel connections the server refused because of the user name / password since the start.
@@ -117,6 +118,7 @@ private:
     void scheduleReconnect(size_t index);
     TunnelSlot* findSlot(ClientTunnel& tunnel, size_t& index);
     void scheduleAfterHold(size_t index);
+    int refusedRetryDelayMs() const;
 
     netrector::EventLoop& m_loop;
     const ClientConfig& m_config;
@@ -142,6 +144,7 @@ private:
     bool m_screenOff = false;
     uint64_t m_nowMs = 0;
     uint64_t m_holdUntilMs = 0;             // no connection before this (the server disconnected the user)
+    bool m_disconnected = false;            // disconnected by the server and not logged in again yet
 };
 
 #endif // TUNNELPOOL_H

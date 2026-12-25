@@ -133,7 +133,8 @@ retries a refused tunnel only every 30 s on its own.
 The library then closes all tunnels (the UDP one too), opens none for `settings.reconnectDelaySeconds` seconds (default 15, at most 3600) and then
 connects again by itself; turning the screen on or off does not shorten the wait. `arspand_core_connected_tunnels()` is 0 meanwhile and
 `arspand_core_next_retry_ms()` counts the wait down, so the app needs nothing new. The value is the one the core was created with: a changed
-setting counts from the next Connect. A lost network is not a disconnect: those tunnels are reconnected at once, as before.
+setting counts from the next Connect. If the login is refused after that wait, the next tries use the same delay (not the 30 s of a refused
+password) until a tunnel is accepted. A lost network is not a disconnect: those tunnels are reconnected at once, as before.
 
 ## 5. C API reference
 
