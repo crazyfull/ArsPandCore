@@ -63,6 +63,8 @@ struct ClientConfig {
     bool udpEnabled = DefaultClientConfig::UdpEnabled;
     uint32_t udpIdleSeconds = DefaultClientConfig::UdpIdleSeconds;
     uint32_t udpIdleScreenOffSeconds = DefaultClientConfig::UdpIdleScreenOffSeconds;
+    // the wait after the server disconnected the user (see TunnelPool::onTunnelGoAway)
+    uint32_t disconnectedRetrySeconds = DefaultClientConfig::ReconnectDelayAfterDisconnectSeconds;
     uint32_t udpKeepAliveSeconds = DefaultClientConfig::UdpKeepAliveSeconds;
     size_t udpMaxStreams = DefaultClientConfig::UdpMaxStreams;
     bool verbose = false;

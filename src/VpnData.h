@@ -1,6 +1,8 @@
 #ifndef VPNDATA_H
 #define VPNDATA_H
 
+#include "DefaultClientConfig.h"
+
 #include "JsonValue.h"
 
 #include <string>
@@ -51,6 +53,7 @@ struct VpnSettings
 {
     std::string dns;                            // IPv4 / IPv6 address the tunnel MUST use; "" = use the phone's own DNS
     unsigned refreshIntervalSeconds = 1800;     // how often to ask again while the app runs
+    unsigned reconnectDelaySeconds = DefaultClientConfig::ReconnectDelayAfterDisconnectSeconds;    // wait after the server disconnected the user
 };
 
 // One VPN server, in the order the seller wants (keep it in the UI).

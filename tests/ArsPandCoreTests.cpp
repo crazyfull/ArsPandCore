@@ -465,6 +465,7 @@ static void clientTests()
         const VpnData data = auth.data();
         CHECK(data.etag == "v1-0123456789abcdef" && data.account.username == "alice" && data.account.activeProfile());
         CHECK(data.settings.dns == "1.1.1.1" && data.settings.refreshIntervalSeconds == 1800);
+        CHECK(data.settings.reconnectDelaySeconds == 15);      // not sent by the server
         CHECK(data.configs.size() == 2 && data.configs[0].id == 3 && data.configs[1].id == 4);      // the two unusable ones are skipped
         CHECK(data.configs[0].isTls() && data.configs[0].tlsServerName() == "cdn.example.com" && data.configs[0].udpOverTcp);
         std::string header;
@@ -867,6 +868,36 @@ static void tunnelTests()
     arspand_auth_destroy(auth);
 }
 
+// The server disconnects the user (the test server sends GoAway once on the tunnels of user "kicked"): no tunnel before the
+// delay of the settings (4 s) is over, also not when the screen is turned on meanwhile; then all of them come back.
+static void disconnectedTests()
+{
+    ArsPandAuth* auth = arspand_auth_create(g_server.c_str(), "kicked", "secret");
+    arspand_auth_set_verify_tls(auth, 0);
+    CHECK(arspand_auth_sync(auth) == ARSPAND_OK);
+    const int listenPort = 20000 + static_cast<int>((std::chrono::steady_clock::now().time_since_epoch().count() + 7) % 20000);
+    const std::string options = R"({"listenAddress":"127.0.0.1","listenPort":)" + std::to_string(listenPort) + "}";
+    ArsPandCore* core = arspand_core_create_named(auth, "Tun", options.c_str());
+    CHECK(core != nullptr);
+    std::thread runner([&] { arspand_core_run(core); });
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 3; }, 20));
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 0; }, 10));
+    const auto disconnected = std::chrono::steady_clock::now();
+    arspand_core_set_screen_off(core, 1);
+    pause(1200);
+    arspand_core_set_screen_off(core, 0);
+    pause(1200);
+    CHECK(arspand_core_connected_tunnels(core) == 0);
+    CHECK(arspand_core_next_retry_ms(core) > 0 && arspand_core_next_retry_ms(core) <= 4000);
+    CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 3; }, 10));
+    CHECK(std::chrono::steady_clock::now() - disconnected >= std::chrono::milliseconds(3000));
+    CHECK(arspand_core_auth_refused(core) == 0);
+    arspand_core_stop(core);
+    runner.join();
+    arspand_core_destroy(core);
+    arspand_auth_destroy(auth);
+}
+
 // The DNS client and the address book against the test DNS server.
 static void dnsTests()
 {
@@ -995,6 +1026,7 @@ int main(int argc, char** argv)
         apiTests();
         dnsTests();
         tunnelTests();
+        disconnectedTests();
     } else {
         jsonTests();
         urlTests();
