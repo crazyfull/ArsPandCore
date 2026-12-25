@@ -869,7 +869,8 @@ static void tunnelTests()
 }
 
 // The server disconnects the user (the test server sends GoAway once on the tunnels of user "kicked"): no tunnel before the
-// delay of the settings (4 s) is over, also not when the screen is turned on meanwhile; then all of them come back.
+// delay of the settings (4 s) is over, also not when the screen is turned on meanwhile. The logins after that are refused once:
+// the next try comes after the same delay, not after the 30 s of a refused password; then all of them come back.
 static void disconnectedTests()
 {
     ArsPandAuth* auth = arspand_auth_create(g_server.c_str(), "kicked", "secret");
@@ -889,9 +890,11 @@ static void disconnectedTests()
     pause(1200);
     CHECK(arspand_core_connected_tunnels(core) == 0);
     CHECK(arspand_core_next_retry_ms(core) > 0 && arspand_core_next_retry_ms(core) <= 4000);
+    CHECK(waitUntil([&] { return arspand_core_auth_refused(core) == 3; }, 10));
+    pause(300);
+    CHECK(arspand_core_next_retry_ms(core) > 0 && arspand_core_next_retry_ms(core) <= 4000);
     CHECK(waitUntil([&] { return arspand_core_connected_tunnels(core) == 3; }, 10));
-    CHECK(std::chrono::steady_clock::now() - disconnected >= std::chrono::milliseconds(3000));
-    CHECK(arspand_core_auth_refused(core) == 0);
+    CHECK(std::chrono::steady_clock::now() - disconnected >= std::chrono::milliseconds(7000));
     arspand_core_stop(core);
     runner.join();
     arspand_core_destroy(core);

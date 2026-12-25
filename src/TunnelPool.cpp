@@ -128,6 +128,8 @@ uint32_t TunnelPool::openStream(MultiplexedTunnel::OnStreamDataFn dataFunction,
 
 void TunnelPool::onTunnelReady(ClientTunnel& tunnel)
 {
+    m_disconnected = false;
+
     if (&tunnel == m_udpTunnel) {
         m_udpReady = true;
         m_udpLastActivityMs = m_loop.getCachedNowMs();
@@ -155,7 +157,7 @@ void TunnelPool::onTunnelClosed(ClientTunnel& tunnel)
         m_udpTunnel = nullptr;
         m_udpReady = false;
         if (!wasReady)
-            m_udpNextAttemptMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(m_udpAuthRefused ? DefaultClientConfig::AuthRefusedRetryDelayMs
+            m_udpNextAttemptMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(m_udpAuthRefused ? refusedRetryDelayMs()
                                                                                                    : DefaultClientConfig::UdpRetryDelayMs);
         m_udpAuthRefused = false;
         NR_LOG(LOG_INFO, "[client] UDP tunnel closed");
@@ -184,7 +186,14 @@ void TunnelPool::onAuthRefused(ClientTunnel& tunnel)
 
     size_t index = 0;
     if (TunnelSlot* slot = findSlot(tunnel, index))
-        slot->reconnectDelayMs = std::max(slot->reconnectDelayMs, DefaultClientConfig::AuthRefusedRetryDelayMs);
+        slot->reconnectDelayMs = refusedRetryDelayMs();
+}
+
+// After a disconnect the server may still refuse the login (e.g. the session is not free yet): the delay of the account
+// stays in force until a tunnel is accepted again.
+int TunnelPool::refusedRetryDelayMs() const
+{
+    return m_disconnected ? static_cast<int>(m_config.disconnectedRetrySeconds) * 1000 : DefaultClientConfig::AuthRefusedRetryDelayMs;
 }
 
 void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
@@ -193,6 +202,7 @@ void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
     if (&tunnel != m_udpTunnel && !findSlot(tunnel, index))
         return;
 
+    m_disconnected = true;
     const uint32_t seconds = m_config.disconnectedRetrySeconds;
     m_holdUntilMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(seconds) * 1000;
     NR_LOG(LOG_WARN, "[client] disconnected by the server: connecting again in %u s", seconds);

@@ -187,6 +187,7 @@ HANDSHAKE_ANSWERS = [
 
 
 KICKED = []          # the connections of user "kicked" before the one disconnect
+REFUSE_KICKED = [3]  # logins of "kicked" that are refused after it (like a RADIUS server whose session is still taken)
 
 
 def disconnect_once(connection):
@@ -272,6 +273,11 @@ class Tunnel(threading.Thread):
                 login_sizes.append(len(packet))
                 login_packets.append(packet)
             accepted = password == b"secret"
+            if user == b"kicked" and accepted:
+                with lock:
+                    if None in KICKED and REFUSE_KICKED[0] > 0:     # after the disconnect the first try of each tunnel is refused
+                        REFUSE_KICKED[0] -= 1
+                        accepted = False
             with lock:
                 tunnel_logins.append((user.decode(), password.decode(), accepted))
             self.connection.sendall(lp.response(accepted))
@@ -463,7 +469,7 @@ def main():
         users = {(user, password) for user, password, _ in tunnel_logins}
         if not users <= {("core", "secret"), ("core", "wrong"), ("cli", "secret"), ("kicked", "secret")} or ("core", "wrong") not in users:
             problems.append("tunnel logins: %r" % sorted(users))
-        if any(accepted != (password == "secret") for _, password, accepted in tunnel_logins) or login_problems:
+        if any(accepted != (password == "secret") for user, password, accepted in tunnel_logins if user != "kicked") or login_problems:
             problems.append("login bytes: %r %r" % (tunnel_logins, login_problems))
         # the login packets differ in size and in content every time, even for the same account
         if len(login_packets) >= 6:

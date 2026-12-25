@@ -35,7 +35,7 @@ A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServ
 3. **Mux**: only now are Yamux frames exchanged, and the tunnel counts as connected.
 
    **GoAway (code 0) from the server** means that the user was disconnected (panel or RADIUS). The client closes all tunnels and opens none for
-   `settings.reconnectDelaySeconds` seconds of the VPN API (default 15; also the manual mode of the CLI), then connects again.
+   `settings.reconnectDelaySeconds` seconds of the VPN API (default 15; also the manual mode of the CLI), then connects again. A login refused during that return is tried again after the same delay.
 
    **Device-ID.** Every tunnel of the same user logs in with the same user name and password, so the server cannot tell the tunnels of one
    connection from the tunnels of another device. The core therefore makes a **Device-ID** (8 random bytes from the operating system's
