@@ -72,11 +72,13 @@ constexpr size_t UdpMaxStreams = 256;
 // Shortest time between two connect attempts of the UDP tunnel after a failure.
 constexpr int UdpRetryDelayMs = 1000;
 
-// Delay before a lost tunnel is re-established; doubles on every failure up to the maximum.
-constexpr int ReconnectInitialDelayMs = 500;
-constexpr int ReconnectMaxDelayMs = 10000;
+// Delay before a lost tunnel is re-established; grows by the step on every failure up to the maximum
+// (5, 10, 15, 20, 25, 30, 30, ... seconds) and starts again from the first value after a successful login.
+constexpr int ReconnectInitialDelayMs = 5000;
+constexpr int ReconnectDelayStepMs = 5000;
+constexpr int ReconnectMaxDelayMs = 30000;
 // After a tunnel was refused because of the user name / password: wait this long before the next try (the same wrong
-// password every half second would be a flood; the sync timer may bring a new password meanwhile)
+// password every few seconds would be a flood; the sync timer may bring a new password meanwhile)
 constexpr int AuthRefusedRetryDelayMs = 30000;
 // After the server disconnected the user (Yamux GoAway: the panel or RADIUS): wait this long before connecting again, unless
 // the settings of the account say otherwise (reconnectDelaySeconds)
