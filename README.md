@@ -12,7 +12,7 @@ application -> SOCKS5 -> ArsPandCore ==(mux tunnel, optional CDN)==> ArsPandServ
   tunnel, so no extra round trip is added.
 * 1 - 64 tunnels (`--tunnels`, default 1). New connections are spread over the ready tunnels
   round-robin. A server of the VPN API has a minimum and a maximum: up to the maximum while the screen is on, only the
-  minimum while it is off (the extra tunnels are closed when they carry no stream; `ClientApplication::setScreenOff`). A lost tunnel is reconnected automatically (0.5 s, doubling up to 10 s); while no
+  minimum while it is off (the extra tunnels are closed when they carry no stream; `ClientApplication::setScreenOff`). A lost tunnel is reconnected automatically (after 5 s, then 10, 15, ... up to 30 s); while no
   tunnel is ready, new SOCKS5 requests are answered with "general failure".
 * Single event-loop thread. netRectorClient has no timers, so the main loop runs in short slices
   (`runOnce(100 ms)`) and `TunnelPool::tick()` starts the reconnects that are due. (The netRector

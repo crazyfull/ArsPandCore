@@ -285,7 +285,7 @@ void TunnelPool::scheduleReconnect(size_t index)
 
     slot.reconnectAtMs = (m_nowMs ? m_nowMs : m_loop.getCachedNowMs()) + static_cast<uint64_t>(delay);
 
-    slot.reconnectDelayMs = std::min(delay * 2, DefaultClientConfig::ReconnectMaxDelayMs);
+    slot.reconnectDelayMs = std::min(delay + DefaultClientConfig::ReconnectDelayStepMs, DefaultClientConfig::ReconnectMaxDelayMs);
 }
 
 TunnelSlot* TunnelPool::findSlot(ClientTunnel& tunnel, size_t& index)

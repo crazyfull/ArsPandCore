@@ -28,7 +28,7 @@ public:
 
 // The mux tunnels of the application (all on one EventLoop thread).
 //
-// The pool keeps each tunnel connected (reconnect with exponential back-off, driven by tick())
+// The pool keeps each tunnel connected (reconnect with a growing delay, driven by tick())
 // and hands out streams round-robin. The number of tunnels follows the screen: up to |maxTunnels|
 // while it is on, |minTunnels| while it is off (the extra tunnels are closed when they carry no stream).
 class TunnelPool {
