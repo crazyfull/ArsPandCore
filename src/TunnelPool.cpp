@@ -203,6 +203,7 @@ void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
         return;
 
     m_disconnected = true;
+    m_serverDisconnects++;          // (once: the other tunnels are taken out below, so their GoAway is ignored)
     const uint32_t seconds = m_config.disconnectedRetrySeconds;
     m_holdUntilMs = m_loop.getCachedNowMs() + static_cast<uint64_t>(seconds) * 1000;
     NR_LOG(LOG_WARN, "[client] disconnected by the server: connecting again in %u s", seconds);
