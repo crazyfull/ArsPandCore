@@ -162,6 +162,7 @@ int ClientApplication::run(bool handleSignals)
         pool->tick(loop.getCachedNowMs());
         m_connectedTunnels = static_cast<int>(pool->connectedCount());
         m_authRefused = pool->authRefusedCount();
+        m_serverDisconnects = pool->serverDisconnectCount();
         m_uploadedBytes = pool->uploadedBytes();
         m_downloadedBytes = pool->downloadedBytes();
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;

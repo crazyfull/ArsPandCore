@@ -166,6 +166,7 @@ All in `ArsPandCore.h` (comments there are the full reference). Summary:
 | `arspand_auth_notices_json()`, `_mark_notices_shown(ids, n)` | notices to show / report |
 | `arspand_core_create(auth, id, options_json)`, `arspand_core_create_named(auth, name, options_json)` | tunnel to the server with this id / name (the first with that name); options below |
 | `arspand_core_run / stop / destroy` | `run` blocks: own thread. 0 = clean stop, 1 = SOCKS5 port cannot be opened, 3 = TLS not available, 6 = user name / password longer than 255 bytes |
+| `arspand_core_server_disconnects(core)` | how many times the server disconnected the user (GoAway). When it grows the server session is over: an app restarts its "this connection" time and traffic |
 | `arspand_core_auth_refused(core)` | how many tunnel connections ArsPandServer refused because of the user name / password. When it grows: `arspand_auth_sync` (the password may have changed; section 4) and create a new core |
 | `arspand_core_uploaded_bytes / arspand_core_downloaded_bytes` | **the traffic of this connection**: bytes the apps of the phone sent into / received from the tunnels since `arspand_core_run` started, summed over all connected tunnels (and UDP). See section 5.1 |
 | `arspand_core_connected_tunnels / udp_tunnel_up / set_screen_off` | state; **screen off: only `minTunnels` stay and the UDP idle time is shorter; on: up to `maxTunnels`**. Call it from the screen on/off events, also before `arspand_core_run` |

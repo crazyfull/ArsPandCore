@@ -422,6 +422,11 @@ int arspand_core_connected_tunnels(ArsPandCore* core)
     return core ? core->application.connectedTunnelCount() : 0;
 }
 
+unsigned arspand_core_server_disconnects(ArsPandCore* core)
+{
+    return core ? core->application.serverDisconnectCount() : 0;
+}
+
 unsigned arspand_core_auth_refused(ArsPandCore* core)
 {
     return core ? core->application.authRefusedCount() : 0;

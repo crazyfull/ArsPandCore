@@ -124,6 +124,7 @@ ArsPandCore* arspand_core_create_named(ArsPandAuth* auth, const char* name, cons
 int arspand_core_run(ArsPandCore* core);
 void arspand_core_stop(ArsPandCore* core);          /* thread-safe; may be called before arspand_core_run (it then returns at once) */
 int arspand_core_connected_tunnels(ArsPandCore* core);      /* tunnels that finished the handshake AND the login right now */
+unsigned arspand_core_server_disconnects(ArsPandCore* core);   /* how many times the server disconnected the user (GoAway: the panel or RADIUS) since the start; when it grows, the server session is over and the next connection is a new one */
 unsigned arspand_core_auth_refused(ArsPandCore* core);      /* tunnel connections ArsPandServer refused because of the user name / password since the start; when it grows: sign in again (arspand_auth_sync), the password may have changed, and create a new core */
 char* arspand_core_device_id(ArsPandCore* core);                          /* the Device-ID of this core as 16 hex digits (8 random bytes made when the core was created and sent in the login of every tunnel; ArsPandServer shows the same text). Free with arspand_free. NULL for a NULL core */
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);      /* bytes the apps of the phone sent into the tunnels since arspand_core_run started (stream payload, all tunnels and UDP; not handshake / login / mux headers / TLS). Updated after every loop slice (at most about a second old); stays readable after the stop. It counts one connection: a new core starts from 0. */
