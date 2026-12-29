@@ -26,7 +26,7 @@ A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServ
    The header is sent as it is and may be **any bytes** (text with or without line ends, binary, blank lines inside);
    ArsPandServer does not parse it and accepts every handshake. **The answer may be anything too** (see "The answer of the server").
 2. **Login**: the client sends the **user name and password of the VPN account** (the ones used for the sync) as an **auth packet**
-   (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD DEVICE_ID`, where DEVICE_ID is 8 random bytes made once per core, see below) and waits for the answer
+   (bytes 0..254 only, a different size and different bytes every time, `src/AuthPacket.h`; content `ULEN UNAME PLEN PASSWD DEVICE_ID CONNECTION`, where DEVICE_ID is 8 random bytes made once per core and CONNECTION is the connection number, see below) and waits for the answer
    packet (content `00` = accepted). Any other answer (content `01`) means the server refused the account:
    the client closes that connection, counts it (`ClientApplication::authRefusedCount()`, `arspand_core_auth_refused()`), logs
    `refused the user name / password` and tries the next connection only after 30 s (a wrong password is not retried every half second).
@@ -44,6 +44,11 @@ A tunnel connection to ArsPandServer has three phases (byte layouts: ArsPandServ
    keeps one session per (user name, Device-ID) and shows the Device-ID as 16 hex digits in its panel; the core logs the same text
    (`device id ...`) and `arspand_core_device_id()` returns it so an app can show it in its diagnostics. A server of the first versions
    (before the Device-ID) refuses the longer login: update ArsPandServer first.
+
+   **Sessions end together.** When no tunnel is logged in any more (all dropped, or the server disconnected the user) the session is over:
+   the core adds one to the connection number (4 bytes, big-endian, after the Device-ID) and starts its session counters from zero; a
+   server that still has tunnels of the old session ends it when it sees the higher number. A server before ArsPandServer 2.6.0 refuses a
+   login with the number; the core then logs in without it (and the two can disagree about where a session ends).
 
 The credentials cross the network: use `tls` entries (or a CDN with TLS) when the path is not trusted.
 

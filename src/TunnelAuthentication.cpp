@@ -5,7 +5,8 @@
 
 namespace TunnelAuthentication {
 
-bool makeRequest(const std::string& username, const std::string& password, const std::string& deviceId, std::string& request)
+bool makeRequest(const std::string& username, const std::string& password, const std::string& deviceId, std::string& request,
+                 uint32_t connection)
 {
     if (username.empty() || username.size() > MaxFieldLength || password.size() > MaxFieldLength)
         return false;
@@ -18,6 +19,9 @@ bool makeRequest(const std::string& username, const std::string& password, const
     content += static_cast<char>(password.size());
     content += password;
     content += deviceId;
+    if (connection != 0 && !deviceId.empty())
+        for (int shift = 24; shift >= 0; shift -= 8)
+            content += static_cast<char>((connection >> shift) & 0xFF);
 
     request = AuthPacket::encodeRandom(content, 0, 96);
     return true;

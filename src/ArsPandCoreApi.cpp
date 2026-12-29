@@ -452,6 +452,21 @@ unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core)
     return core ? core->application.downloadedBytes() : 0;
 }
 
+unsigned arspand_core_session_number(ArsPandCore* core)
+{
+    return core ? core->application.sessionNumber() : 0;
+}
+
+unsigned long long arspand_core_session_uploaded_bytes(ArsPandCore* core)
+{
+    return core ? core->application.sessionUploadedBytes() : 0;
+}
+
+unsigned long long arspand_core_session_downloaded_bytes(ArsPandCore* core)
+{
+    return core ? core->application.sessionDownloadedBytes() : 0;
+}
+
 int arspand_core_udp_tunnel_up(ArsPandCore* core)
 {
     return core ? core->application.udpTunnelUp() : 0;

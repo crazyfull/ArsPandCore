@@ -1001,6 +1001,9 @@ static void authPacketTests()
         std::string withDevice;
         CHECK(TunnelAuthentication::makeRequest("alice", "secret", id, withDevice) && noByte255(withDevice));
         CHECK(AuthPacket::parseAt(withDevice, 0, consumed, out) == AuthPacket::Parse::Complete && out == content + id);
+        std::string numbered;
+        CHECK(TunnelAuthentication::makeRequest("alice", "secret", id, numbered, 0x01020304) && noByte255(numbered));
+        CHECK(AuthPacket::parseAt(numbered, 0, consumed, out) == AuthPacket::Parse::Complete && out == content + id + std::string("\x01\x02\x03\x04", 4));
     }
 
     // the answer packets

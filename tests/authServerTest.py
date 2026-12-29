@@ -267,8 +267,9 @@ class Tunnel(threading.Thread):
             plen = content[1 + ulen] if len(content) > 1 + ulen else 0
             password = content[2 + ulen:2 + ulen + plen]
             with lock:
-                device = content[2 + ulen + plen:]     # the Device-ID: 8 bytes, the same for every tunnel of one core
-                if ulen == 0 or len(device) != 8 or not any(device) or 255 in packet:
+                rest = content[2 + ulen + plen:]       # the Device-ID (8 bytes, the same for every tunnel of one core) and
+                device = rest[:8]                      # the connection number (4 bytes; left out after a refusal, for
+                if ulen == 0 or len(rest) not in (8, 12) or not any(device) or 255 in packet:
                     login_problems.append(packet[:40])
                 login_sizes.append(len(packet))
                 login_packets.append(packet)

@@ -43,6 +43,12 @@ public:
         return m_downloadedBytes;
     }
 
+    // Thread-safe: the current session (it is over when all tunnels are down, the same rule as the server's): its number, 1 for
+    // the first one, and its traffic.
+    unsigned sessionNumber() const { return m_sessionNumber; }
+    unsigned long long sessionUploadedBytes() const { return m_sessionUploadedBytes; }
+    unsigned long long sessionDownloadedBytes() const { return m_sessionDownloadedBytes; }
+
     // Thread-safe: milliseconds until the next reconnect try of a tunnel that is down, as of the last loop slice; -1 when no
     // try is waiting (all connected, or a try is running now).
     int nextRetryMs() const {
@@ -80,6 +86,9 @@ private:
     std::atomic<int> m_nextRetryMs { -1 };
     std::atomic<unsigned long long> m_uploadedBytes { 0 };
     std::atomic<unsigned long long> m_downloadedBytes { 0 };
+    std::atomic<unsigned> m_sessionNumber { 1 };
+    std::atomic<unsigned long long> m_sessionUploadedBytes { 0 };
+    std::atomic<unsigned long long> m_sessionDownloadedBytes { 0 };
     std::atomic<bool> m_screenOff { false };
     std::mutex m_loopMutex;                     // guards m_loop
     netrector::EventLoop* m_loop = nullptr;     // set while run() is active, used to wake it

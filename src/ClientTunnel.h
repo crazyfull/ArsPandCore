@@ -27,6 +27,11 @@ public:
     void onConnectFailed() override;
     void onClose() override;
 
+    // The login of this tunnel: the connection number of the pool when it was sent, and whether the number was part of it.
+    uint32_t loginConnection() const { return m_loginConnection; }
+    bool sentConnectionNumber() const { return m_sentConnectionNumber; }
+    bool awaitingLogin() const { return m_state == State::AwaitingAuth; }
+
 protected:
     void handleOnConnected() override;
     void handleOnData(const uint8_t* data, size_t length) override;
@@ -53,6 +58,8 @@ private:
     State m_state = State::Connecting;
     std::string m_handshakeBuffer;
     std::string m_authBuffer;
+    uint32_t m_loginConnection = 0;
+    bool m_sentConnectionNumber = false;
 };
 
 #endif // CLIENTTUNNEL_H
