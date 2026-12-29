@@ -47,6 +47,7 @@ void TunnelPool::applyTarget()
                 slot.tunnel = nullptr;
                 slot.ready = false;
                 tunnel->shutdown();
+                endSessionIfNoTunnels();
             }
         } else if (!slot.tunnel && !slot.reconnectScheduled) {
             slot.reconnectDelayMs = DefaultClientConfig::ReconnectInitialDelayMs;
@@ -129,6 +130,9 @@ uint32_t TunnelPool::openStream(MultiplexedTunnel::OnStreamDataFn dataFunction,
 void TunnelPool::onTunnelReady(ClientTunnel& tunnel)
 {
     m_disconnected = false;
+    m_sessionLive = true;
+    if (tunnel.sentConnectionNumber())
+        m_connectionNumberAccepted = true;
 
     if (&tunnel == m_udpTunnel) {
         m_udpReady = true;
@@ -162,6 +166,7 @@ void TunnelPool::onTunnelClosed(ClientTunnel& tunnel)
         m_udpAuthRefused = false;
         NR_LOG(LOG_INFO, "[client] UDP tunnel closed");
         failUdpWaiters();       // only flows that were still waiting
+        endSessionIfNoTunnels();
         return;
     }
 
@@ -174,10 +179,56 @@ void TunnelPool::onTunnelClosed(ClientTunnel& tunnel)
     slot->tunnel = nullptr;
     slot->ready = false;
     scheduleReconnect(index);
+    endSessionIfNoTunnels();
+}
+
+void TunnelPool::endSessionIfNoTunnels()
+{
+    if (m_stopped || !m_sessionLive || connectedCount() > 0 || (m_udpTunnel && m_udpReady))
+        return;
+    m_sessionLive = false;
+    NR_LOG(LOG_INFO, "[client] all tunnels are down: session %u is over, uploaded %llu bytes, downloaded %llu bytes", m_connection,
+           static_cast<unsigned long long>(sessionUploadedBytes()), static_cast<unsigned long long>(sessionDownloadedBytes()));
+    m_connection++;
+    m_sessionUploadedBase = m_uploadedBytes;
+    m_sessionDownloadedBase = m_downloadedBytes;
+
+    // a login that is on its way still has the old number: it starts again
+    for (TunnelSlot& slot : m_slots) {
+        ClientTunnel* closing = slot.tunnel;
+        if (!closing || !closing->awaitingLogin())
+            continue;
+        slot.tunnel = nullptr;
+        slot.reconnectScheduled = true;
+        slot.reconnectAtMs = m_loop.getCachedNowMs();
+        closing->close(true);
+    }
+    if (m_udpTunnel && m_udpTunnel->awaitingLogin())
+        closeUdpTunnel("the session is over");
+}
+
+// Servers before 2.6.0 take a login with the connection number for no login at all. Until one was accepted, a refusal of it is
+// answered by trying without the number; a wrong password is then refused again and counted.
+bool TunnelPool::refusedForConnectionNumber(ClientTunnel& tunnel)
+{
+    if (!tunnel.sentConnectionNumber()) {
+        m_legacyLogin = false;          // the password is what is wrong: the next try has the number again
+        return false;
+    }
+    if (m_connectionNumberAccepted)
+        return false;
+    m_legacyLogin = true;
+    return true;
 }
 
 void TunnelPool::onAuthRefused(ClientTunnel& tunnel)
 {
+    if (refusedForConnectionNumber(tunnel)) {
+        size_t slot = 0;
+        if (TunnelSlot* found = findSlot(tunnel, slot))
+            found->reconnectDelayMs = 0;        // at once, without the number
+        return;
+    }
     m_authRefused++;
     if (&tunnel == m_udpTunnel) {
         m_udpAuthRefused = true;
@@ -228,6 +279,7 @@ void TunnelPool::onTunnelGoAway(ClientTunnel& tunnel)
 
     for (size_t i = 0; i < targetCount(); i++)
         scheduleAfterHold(i);
+    endSessionIfNoTunnels();
 }
 
 void TunnelPool::scheduleAfterHold(size_t index)

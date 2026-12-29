@@ -109,7 +109,10 @@ void ClientTunnel::beginAuthentication(std::string pending)
     }
 
     std::string request;
-    if (!TunnelAuthentication::makeRequest(m_config.authUsername, m_config.authPassword, m_config.deviceId, request)) {
+    m_loginConnection = m_pool.connectionNumber();
+    m_sentConnectionNumber = m_pool.sendConnectionNumber() && !m_config.deviceId.empty();
+    if (!TunnelAuthentication::makeRequest(m_config.authUsername, m_config.authPassword, m_config.deviceId, request,
+                                           m_sentConnectionNumber ? m_loginConnection : 0)) {
         NR_LOG(LOG_ERROR, "[client] the user name must be 1..255 bytes and the password at most 255 bytes");
         m_state = State::Failed;
         close(true);

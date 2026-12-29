@@ -165,6 +165,9 @@ int ClientApplication::run(bool handleSignals)
         m_serverDisconnects = pool->serverDisconnectCount();
         m_uploadedBytes = pool->uploadedBytes();
         m_downloadedBytes = pool->downloadedBytes();
+        m_sessionNumber = pool->connectionNumber();
+        m_sessionUploadedBytes = pool->sessionUploadedBytes();
+        m_sessionDownloadedBytes = pool->sessionDownloadedBytes();
         m_udpTunnelUp = pool->udpTunnelUp() ? 1 : 0;
         const uint64_t retryAt = pool->nextDeadlineMs();
         const uint64_t now = loop.getCachedNowMs();
@@ -175,6 +178,10 @@ int ClientApplication::run(bool handleSignals)
 
     m_uploadedBytes = pool->uploadedBytes();        // the last numbers stay readable after the stop
     m_downloadedBytes = pool->downloadedBytes();
+    m_sessionUploadedBytes = pool->sessionUploadedBytes();
+    m_sessionDownloadedBytes = pool->sessionDownloadedBytes();
+    NR_LOG(LOG_INFO, "[client] session %u: uploaded %llu bytes, downloaded %llu bytes", pool->connectionNumber(),
+           static_cast<unsigned long long>(m_sessionUploadedBytes), static_cast<unsigned long long>(m_sessionDownloadedBytes));
     NR_LOG(LOG_INFO, "[client] traffic of the applications: uploaded %llu bytes, downloaded %llu bytes", static_cast<unsigned long long>(m_uploadedBytes),
            static_cast<unsigned long long>(m_downloadedBytes));
     pool->stop();       // no reconnects while the sockets are closed

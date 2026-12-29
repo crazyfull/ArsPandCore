@@ -110,7 +110,17 @@ public:
     uint64_t uploadedBytes() const { return m_uploadedBytes; }
     uint64_t downloadedBytes() const { return m_downloadedBytes; }
 
+    // Loop thread: the session, the same rule as ArsPandServer's: it is over when no tunnel (UDP included) is logged in. The next
+    // login carries a higher connection number, so the server ends what it still has of the old session, and the counters below
+    // start from zero.
+    uint32_t connectionNumber() const { return m_connection; }
+    bool sendConnectionNumber() const { return !m_legacyLogin; }
+    uint64_t sessionUploadedBytes() const { return m_uploadedBytes - m_sessionUploadedBase; }
+    uint64_t sessionDownloadedBytes() const { return m_downloadedBytes - m_sessionDownloadedBase; }
+
 private:
+    void endSessionIfNoTunnels();
+    bool refusedForConnectionNumber(ClientTunnel& tunnel);
     void connectUdpTunnel();
     void closeUdpTunnel(const char* reason);
     void failUdpWaiters();
@@ -145,6 +155,12 @@ private:
     uint32_t m_serverDisconnects = 0;
     uint64_t m_uploadedBytes = 0;           // reactor thread only
     uint64_t m_downloadedBytes = 0;
+    uint32_t m_connection = 1;
+    bool m_sessionLive = false;             // a tunnel was logged in since the number went up
+    bool m_legacyLogin = false;             // the server does not know the connection number (before 2.6.0)
+    bool m_connectionNumberAccepted = false;
+    uint64_t m_sessionUploadedBase = 0;
+    uint64_t m_sessionDownloadedBase = 0;
     bool m_screenOff = false;
     uint64_t m_nowMs = 0;
     uint64_t m_holdUntilMs = 0;             // no connection before this (the server disconnected the user)

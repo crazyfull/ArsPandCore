@@ -130,6 +130,11 @@ char* arspand_core_device_id(ArsPandCore* core);                          /* the
 unsigned long long arspand_core_uploaded_bytes(ArsPandCore* core);      /* bytes the apps of the phone sent into the tunnels since arspand_core_run started (stream payload, all tunnels and UDP; not handshake / login / mux headers / TLS). Updated after every loop slice (at most about a second old); stays readable after the stop. It counts one connection: a new core starts from 0. */
 int arspand_core_next_retry_ms(ArsPandCore* core);                      /* milliseconds until the next try to connect a tunnel that is down, as of the last loop slice (at most about a second old; count down yourself between calls). -1: no try is waiting (all tunnels are connected, or a try is running right now). Retries are automatic: 5 s after the first failure, 5 s more after each next one, up to 30 s (30 s after the server refused the login; settings.reconnectDelaySeconds, default 15 s, after the server disconnected the user). Used for "Connecting... next try in N s". */
 unsigned long long arspand_core_downloaded_bytes(ArsPandCore* core);    /* the same for the bytes received from the tunnels */
+/* The session, by the same rule as ArsPandServer: it is over when no tunnel is logged in (all dropped, or the server disconnected
+ * the user); the next login tells the server, which ends what it still has of it. For a "this connection" page use these: */
+unsigned arspand_core_session_number(ArsPandCore* core);                        /* 1 for the first session, one more after each one that ended (restart the "connected since" time when it grows) */
+unsigned long long arspand_core_session_uploaded_bytes(ArsPandCore* core);      /* like arspand_core_uploaded_bytes, of the current session only */
+unsigned long long arspand_core_session_downloaded_bytes(ArsPandCore* core);
 int arspand_core_udp_tunnel_up(ArsPandCore* core);          /* 1 while the UDP tunnel is connected (or connecting) */
 void arspand_core_set_screen_off(ArsPandCore* core, int screen_off);    /* 1: only the server's minTunnels stay (idle extra ones close), shorter UDP idle time; 0: up to maxTunnels */
 void arspand_core_destroy(ArsPandCore* core);       /* after arspand_core_run has returned */
